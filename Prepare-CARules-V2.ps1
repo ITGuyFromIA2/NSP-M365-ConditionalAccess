@@ -857,6 +857,38 @@ Function Import-CAData {
     return $FinalVars
 }
 
+Function Reconfig-SearchStrings {
+    param($InputVars)
+
+    $InputVars = $ControlVars
+    The following groups have been found and will be used:
+    Enable MFA Group:             $(($InputVars.Groups.Where({$_.Internal -eq 'EnableMFA'})).name)
+    Restrict External Group:      $(($InputVars.Groups.Where({$_.Internal -eq 'RestrictExternal'})).name)
+    MFA CatchAll Group:           $(($InputVars.Groups.Where({$_.Internal -eq 'MFACatchAll'})).name)
+    Enable External Registration: $(($InputVars.Groups.Where({$_.Internal -eq 'ExternalRegistration'})).name)
+
+The following BreakGlass account has been found:
+    $($InputVars.BreakGlass.name)
+
+    $Max = @{
+        ID = 5
+        Description = ($InputVars.Groups.Internal | Sort-Object -Descending | Select-Object -First 1).length + 2
+        Search = ($InputVars.Groups.SearchString | Sort-Object -Property length -Descending | Select-Object -First 1).length + 2
+        Name = ($InputVars.Groups.Name | Sort-Object -Descending | Select-Object -First 1).length + 2
+    }
+
+
+    $BaseSTR = "{0}{1,$(0-$Max.ID)}{2,$(0-$Max.Description)}{3,$(0-$Max.Search)}{4,$(0-$Max.Name)}"
+
+    $StrOut = ($BaseSTR -f "", "ID","Description","Search String","Matched Group")
+    $LineNum = 1
+    foreach ($Group in $($InputVars.Groups)) {
+        $TempString = "`n" + ($BaseSTR -f "", $LineNum, $($Group.Internal), $($Group.SearchString), $($Group.Name))
+        $StrOut += $TempString
+    }
+    cls; Write-Output $StrOut
+}
+
 #ALL FUNCTIONS ABOVE THIS LINE
 #This is IMPORTANT for the 'Write-Information' to work properly
     $InformationPreference = 'Continue'

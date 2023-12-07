@@ -640,6 +640,8 @@ Choose an option to proceed:
     6: Inspect Current CA Rules (Detailed)
     7: Add CA Rules from pre-defined list
     8: Exit
+    9: Export Built-Information / Connection Info
+    10: Import a previous Export from #9
 
 "@
 
@@ -812,11 +814,6 @@ function Do-InitialPrompt{
     return $ReturnChoice
 }
 
-#ALL FUNCTIONS ABOVE THIS LINE
-#This is IMPORTANT for the 'Write-Information' to work properly
-    $InformationPreference = 'Continue'
-
-#Pre-Setup BLANK ControlVars
 Function New-ControlVars {
     $ControlVars = @{
         Groups = @(
@@ -832,21 +829,51 @@ Function New-ControlVars {
         AzureConn = $null
         BaseDir = if ($psISE) {Split-Path -Path $psISE.CurrentFile.FullPath} else {$PSScriptRoot}
         RepoFilter = "*.ps1" 
+        BuiltRules = @()
     }
 
     return $ControlVars
 }
+
+Function Export-CAData {
+    param($InputVars, [parameter(Mandatory=$false)]$OutPath)
+
+    $InputVars = $ControlVars
+    if (!($OutPath)) {
+        $OutPath = "$($InputVars.BaseDir)\CAExport.xml"
+    }
+    Export-Clixml -Path $OutPath -InputObject $InputVars -Force
+}
+
+Function Import-CAData {
+    param($InputPath)
+
+    $TempVars = new-controlvars
+
+    if (!($InputPath)) {
+        $InputPath = "$($TempVars.BaseDir)\CAExport.xml"
+    }
+    $FinalVars = Import-Clixml -Path $InputPath
+    return $FinalVars
+}
+
+#ALL FUNCTIONS ABOVE THIS LINE
+#This is IMPORTANT for the 'Write-Information' to work properly
+    $InformationPreference = 'Continue'
+
+#Pre-Setup BLANK ControlVars
+    $ControlVars = new-controlvars
+
 #Check for AzureAD Updates/Install/Import & Connect
 $ControlVars = Refresh-AzureConnection -inputControl $ControlVars
 
 #Prepare ControlVars with tenant info
     $ControlVars = Prepare-ControlVars -InputVars $ControlVars
-    #Until/unless this gets refactored...
     
 
 #Read in Rules
     #Need to make this a function so it can be re-used
-    $RuleColl = Read-CARules -inputVars $ControlVars
+    $ControlVars.BuiltRules = Read-CARules -inputVars $ControlVars
 
 $NumReg = [regex]"[0-9]{1,3}"
 
@@ -860,7 +887,7 @@ do {
             $ControlVars = new-controlvars
             $ControlVars = Refresh-AzureConnection -inputControl $ControlVars
             $ControlVars = Prepare-ControlVars -InputVars $ControlVars
-            $RuleColl = Read-CARules -inputVars $ControlVars
+            $ControlVars.BuiltRules = Read-CARules -inputVars $ControlVars
         }
         3 { <#Adjust 'Search Strings' for dynamic searches #>
             #Will need a function to 'adjust' search strings
@@ -869,7 +896,7 @@ do {
 
                 #ASK IF YOU HAVE ANY MORE!!! before leaving
             $ControlVars = Prepare-ControlVars -InputVars $ControlVars
-            $RuleColl = Read-CARules -inputVars $ControlVars
+            $ControlVars.BuiltRules = Read-CARules -inputVars $ControlVars
          }
         4 { <#MANUALLY adjust final Group/BreakGlass names #> 
             #Craft it in such a way that #3 uses #4 to do what it needs.
@@ -877,7 +904,7 @@ do {
 
             #Attempt to refresh everything 'as-is'
             $ControlVars = Prepare-ControlVars -InputVars $ControlVars
-            $RuleColl = Read-CARules -inputVars $ControlVars
+            $ControlVars.BuiltRules = Read-CARules -inputVars $ControlVars
         }
         5 { <#Add/Remove Named Locations #> 
             #Show list of Named Locations and ask:
@@ -886,7 +913,7 @@ do {
             #Need Fx to take input and create new
             
             $ControlVars = Prepare-ControlVars -InputVars $ControlVars
-            $RuleColl = Read-CARules -inputVars $ControlVars
+            $ControlVars.BuiltRules = Read-CARules -inputVars $ControlVars
             
             }
         6 { <#Inspect Current CA Rules (Detailed) #> 
@@ -895,7 +922,7 @@ do {
           }
         7 {
             #Prompt user to choose between
-            $SelectedCollection = PromptWhichOnes_TwoDataColumns -InputArray $RuleColl
+            $SelectedCollection = PromptWhichOnes_TwoDataColumns -InputArray $($ControlVars.BuiltRules)
             pause
             #Loop through each prepared RuleDef and create it
                 foreach ($Policy in $SelectedCollection) {
@@ -908,7 +935,9 @@ do {
                 }
         }
         8 {$Continue = $False }
+        9 {Export-CAData -InputVars $ControlVars}
+        10 {$ControlVars = Import-CAData}
         Default {}
-
     }
 } while ($Continue)
+

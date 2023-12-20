@@ -10,6 +10,20 @@
      }
     }
     #>
+function Remove-NSPModule {
+    param($ModuleName)
+    $ModuleName = "AzureAD"
+    $ModuleName = "AzureADPreview"
+
+    $Current = get-module -ListAvailable -name $ModuleName
+
+    $Current | %{ remove-module "$($_.name)" -Force; uninstall-module "$($_.name)" -Force}
+   
+   $Current | %{ remove-module "$($_)" -Force}
+   $Current | %{ uninstall-module "$($_.Name)" -Force}
+}
+
+
 
 #ALL FUNCTIONS BETWEEN THESE LINES
 Function Verify-Modules {
@@ -38,7 +52,7 @@ Function Verify-Modules {
                     try { 
                         update-module $Module -ErrorAction Stop
                      } catch {
-
+                        
                         Install-Module $Module -Force
                      }
                     
@@ -46,6 +60,9 @@ Function Verify-Modules {
         } else {
             #Not installed
             write-information "$($Module) NOT installed. Installing Version: $($LatestVer.Version)"
+            if ($Module -eq "AzureADPreview") {
+                if (get-module -name "AzureAD") {remove-nspmo}
+            }
             install-module $Module -Repository $($LatestVer.Repository)
 
         }
@@ -959,7 +976,7 @@ do {
             #Loop through each prepared RuleDef and create it
                 foreach ($Policy in $SelectedCollection) {
                 write-output "Creating Policy: $($Policy.DisplayName)"
-                New-AzureADMSConditionalAccessPolicy -DisplayName "TEST - $($Policy.DisplayName)" `
+                New-AzureADMSConditionalAccessPolicy -DisplayName "$($Policy.DisplayName)" `
                                                     -State $($Policy.Definition.Status) `
                                                     -Conditions $($Policy.Conditions) `
                                                     -GrantControls $($Policy.Controls) `

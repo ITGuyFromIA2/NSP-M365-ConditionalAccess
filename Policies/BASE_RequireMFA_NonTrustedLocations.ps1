@@ -24,10 +24,10 @@
         #Get-AzureADMSNamedLocationPolicy
         LocationNames = @{Include = @("All"); Exclude = @("AllTrusted")}
         SignInRisk = @()
-        ClientApps = @{Include = @(); Exclude = @()}
+        ClientApps = @{Include = @("all"); Exclude = @()}
 
 
-    ControlSettings = @{Operator = "OR"; BuiltInControls = @('MFA')}
+    ControlSettings = @{Operator = "OR"; BuiltInControls = @('mfa')}
     #SessionControls = @{SignInFreq = @{Amount = 1; Units = "Hours"}}
     #SessionControls = @{SignInFreq = @{}}
 }

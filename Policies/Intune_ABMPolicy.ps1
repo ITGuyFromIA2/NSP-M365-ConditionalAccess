@@ -25,7 +25,7 @@
     }
     ControlSettings = @{
         Operator = "OR"
-        BuiltInControls = @('MFA')
+        BuiltInControls = @('mfa')
     }
     SessionControls = @{
         SignInFreq = @{

@@ -1,123 +1,99 @@
-﻿#Uncomment this when done testing
-    <#
-    # Self-elevate the script if required
-    if (-Not (`
-        [Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] 'Administrator')) {
-     if ([int](Get-CimInstance -Class Win32_OperatingSystem | Select-Object -ExpandProperty BuildNumber) -ge 6000) {
-      $CommandLine = "-File `"" + $MyInvocation.MyCommand.Path + "`" " + $MyInvocation.UnboundArguments
-      Start-Process -FilePath PowerShell.exe -Verb Runas -ArgumentList $CommandLine
-      Exit
-     }
-    }
-    #>
-function Remove-NSPModule {
-    param($ModuleName)
-    $ModuleName = "AzureAD"
-    $ModuleName = "AzureADPreview"
-
-    $Current = get-module -ListAvailable -name $ModuleName
-
-    $Current | %{ remove-module "$($_.name)" -Force; uninstall-module "$($_.name)" -Force}
-   
-   $Current | %{ remove-module "$($_)" -Force}
-   $Current | %{ uninstall-module "$($_.Name)" -Force}
-}
+﻿$InformationPreference = 'Continue'
 
 
-
-#ALL FUNCTIONS BETWEEN THESE LINES
-Function Verify-Modules {
-    param($ReqModules)
-
-    $InformationPreference = 'Continue'
-    Set-PSRepository PSGallery -InstallationPolicy Trusted
-
-    #$Module = "AzureAD"
-    foreach ($Module in $ReqModules) {
-        $Loaded = get-module -name $Module
-
-        #Find latest version in repository
-            $LatestVer = find-module $Module
-
-        #Check for installed module
-        $Current = get-module -ListAvailable -name $Module | Sort-Object -Property Version -Descending | Select-Object -First 1
-
-        #IF Installed
-        if ($Current) {
-            write-information "$($Module) already installed. Version: $($Current.version | Sort-Object -Descending | Select-Object -First 1)"
-            #Check for updates
-                if ($($LatestVer.Version) -gt ($($Current.Version))) {
-                    write-information "$($Module) updating from Version: $($Current.version) to $($LatestVer.Version)"
-                        if ($Loaded) {write-information "Unloading Module before update/install"}
-                    try { 
-                        update-module $Module -ErrorAction Stop
-                     } catch {
-                        
-                        Install-Module $Module -Force
-                     }
-                    
-                }
-        } else {
-            #Not installed
-            write-information "$($Module) NOT installed. Installing Version: $($LatestVer.Version)"
-            if ($Module -eq "AzureADPreview") {
-                if (get-module -name "AzureAD") {remove-nspmo}
-            }
-            install-module $Module -Repository $($LatestVer.Repository)
-
-        }
-
-        <#
-            #Uninstallation. Remove then uninstall
-            remove-module $Module
-            uninstall-module $Module
-        #>
-        import-module $Module
-    }
-
-    Write-information "Done installing / updating / importing modules"
-
-}
+Write-Information "=========================================="
+Write-Information "Connected to Microsoft Graph"
+Write-Information "Tenant: $($context.TenantId)"
+Write-Information "Account: $($context.Account)"
+Write-Information "=========================================="
+Write-Information ""
 
 Function Prepare-AzureADConn {
     param([parameter(Mandatory=$false)]$Redo,
            [parameter(Mandatory=$false)]$ExistingConn )
-    if (!($Redo)) {Verify-Modules -ReqModules @("AzureADPreview")}
-    if ($ExistingConn) {$AzureConnection = Connect-AzureAD -AccountId $($ExistingConn.Account)} else {$AzureConnection = Connect-AzureAD}
-    return $AzureConnection
+    #if (!($Redo)) {Verify-Modules -ReqModules @("AzureADPreview")}
+    #if ($ExistingConn) {$AzureConnection = Connect-AzureAD -AccountId $($ExistingConn.Account)} else {$AzureConnection = Connect-AzureAD}
+    
+
+
+
+    
+# Check if connected to Microsoft Graph
+$context = Get-MgContext | ?{$_.TenantID -eq $ExistingConn.TenantID}
+if (-not $context) {
+    Write-Error "Not connected to Microsoft Graph!"
+    Write-Information ""
+    . "$($ControlVars.BaseDir)\Connect-MSGraphForCA_ver.ps1"
+    #Write-Information "Please run the connection script first:"
+    #Write-Information "  .\\Connect-MSGraphForCA.ps1"
+    #Write-Information ""
+   # exit 1
+}
+
+# Verify we have required scopes
+$requiredScopes = @(
+    'Policy.Read.All',
+    'Policy.ReadWrite.ConditionalAccess',
+    'Application.Read.All',
+    'User.Read.All',
+    'Group.Read.All',
+    'Directory.Read.All',
+    'RoleManagement.Read.Directory'
+)
+
+$currentScopes = $context.Scopes
+$missingScopes = $requiredScopes | Where-Object { $_ -notin $currentScopes }
+
+if ($missingScopes) {
+    Write-Error "Missing required scopes:"
+    foreach ($scope in $missingScopes) {
+        Write-Error "  - $scope"
+    }
+    Write-Information ""
+    Write-Information "Please reconnect with all required scopes:"
+    Write-Information "  .\\Connect-MSGraphForCA.ps1"
+    Write-Information ""
+    exit 1
+}
+
+return $context
+
+
 }
 
 Function Refresh-AzureConnection {
     param($inputControl)
 
-    if ($inputControl.AzureConn) {
-        Write-Information "Doing REFRESH AzureConn"
-        $inputControl.AzureConn = Prepare-AzureADConn -ExistingConn $($inputControl.AzureConn) -Redo $true
+    if ($inputControl.GraphConn) {
+        Write-Information "Doing REFRESH GraphConn"
+        #$inputControl.GraphConn = Prepare-AzureADConn -ExistingConn $($inputControl.GraphConn) -Redo $true
+        $inputControl.GraphConn = Prepare-AzureADConn -ExistingConn $($inputControl.GraphConn) -Redo $true
     } else {
-        Write-Information "Doing new AzureConn"
-        $inputControl.AzureConn = Prepare-AzureADConn  
+        Write-Information "Doing new GraphConn"
+        $inputControl.GraphConn = Prepare-AzureADConn  
     }
 
     return $inputControl
 }
 
+
 Function Prepare-ControlVars {
     param($InputVars)
 
-    if ($InputVars.AzureConn) {
+    if ($InputVars.GraphConn) {
             foreach ($Group in $InputVars.Groups) {
                 $Group.Name = $null
             }
-        $InputVars.NamedLocations = @(get-azureadmsnamedlocationpolicy | Select-Object -Property *)
-        $InputVars.ExistingRules = @(Get-AzureADMSConditionalAccessPolicy | Select-Object -Property *)
-        $InputVars.AllGroups = @(get-AzureADGroup -all $True)
+        $InputVars.NamedLocations = @(Get-MgIdentityConditionalAccessNamedLocation | Select-Object -Property *)
+        $InputVars.ExistingRules = @(Get-MgIdentityConditionalAccessPolicy | Select-Object -Property *)
+        $InputVars.AllGroups = @(get-mggroup)
 
         Foreach ($Group in $($InputVars.Groups)) {
             $Group.Name = Parse-AADGroup -ADGroups $($InputVars.AllGroups) -SearchString $($Group.SearchString)
         }
-
-           
-        $FoundBG = @(get-AzureADUser -SearchString $($InputVars.BreakGlass.SearchString))
+        
+            $FoundBG = @(Get-MgUser -Search "DisplayName:BreakGlass" -ConsistencyLevel eventual)
+        #$FoundBG = @(Get-MgUser -Search "$($InputVars.BreakGlass.SearchString)" -ConsistencyLevel eventual)
         if ($FoundBG.count -eq 1) {
             $InputVars.BreakGlass.Name = @("$($FoundBG.userprincipalname)")
         } else {
@@ -130,7 +106,8 @@ Function Prepare-ControlVars {
 
 function Parse-AADGroup {
 param($ADGroups, $SearchString)
-    $Found = @($ADGroups | Where-Object -FilterScript {$_.DisplayName -match $SearchString})
+    $Found = @($ADGroups | Where-Object -FilterScript {$_.DisplayName -like "*$($SearchString)*"})
+    #write-host $Found | FL | out-string
     if ($Found.count -eq 1) {$Final = $($Found.DisplayName)}
     $Final
 }
@@ -138,16 +115,23 @@ param($ADGroups, $SearchString)
 
 function Create-GeoLocation {
     param(
-        [parameter(Mandatory=$true)]$GeoAbbrev, 
-        [parameter(mandatory=$False)]$IncludeUnknown=$False
-        )
-    if (!($IncludeUnknown)) {$IncludeUnknown = $false}
-
-    #Likely need to handle multi vs single values
+        [parameter(Mandatory = $true)]$GeoAbbrev, 
+        [parameter(mandatory = $False)]$IncludeUnknown = $False
+    )
+    
+    if (!($IncludeUnknown)) { $IncludeUnknown = $false }
 
     $RegionName = "$($GeoAbbrev) Region"
-    $NewGeo = New-AzureADMSNamedLocationPolicy -OdataType "#microsoft.graph.countryNamedLocation" -DisplayName "$($RegionName)" `
-                                                -CountriesAndRegions @("$($GeoAbbrev)") -IncludeUnknownCountriesAndRegions $IncludeUnknown
+    
+    # Create the named location using Microsoft Graph
+    $params = @{
+        "@odata.type" = "#microsoft.graph.countryNamedLocation"
+        DisplayName = $RegionName
+        CountriesAndRegions = @($GeoAbbrev)
+        IncludeUnknownCountriesAndRegions = $IncludeUnknown
+    }
+    
+    $NewGeo = New-MgIdentityConditionalAccessNamedLocation -BodyParameter $params
     return $NewGeo
 }
 
@@ -205,6 +189,8 @@ function Read-CARules {
     return $FinalCollection
 }
 
+<#
+
 Function Prepare-CARules() {
     param($RuleDefs)
 
@@ -216,7 +202,7 @@ Function Prepare-CARules() {
 
     $Rule = $RuleDefs[0]
     $Rule = $RuleDefs[2]
-    #>
+    #><#
 
     #Step through each Rule in RuleDefs
     foreach ($Rule in $RuleDefs) {
@@ -433,6 +419,343 @@ Function Prepare-CARules() {
     #Done Building ALL rules, return FinalCollection
     return $FinalCollection
 }
+#>
+
+Function Prepare-CARules() {
+    param($RuleDefs)
+
+    $FinalCollection = @()
+
+    # Step through each Rule in RuleDefs
+    foreach ($Rule in $RuleDefs) {
+
+        # Create the temp object for this rule
+        $TempObject = [pscustomobject]@{
+            Definition = $Rule
+            WIP = @{
+                UserOIDs = @{Include = @(); Exclude = @() }
+                GroupOIDs = @{Include = @(); Exclude = @() }
+                RoleOIDs = @{Include = @(); Exclude = @() }
+                AppOIDs = @{Include = @(); Exclude = @() }
+                LocationOIDs = @{Include = @(); Exclude = @() }
+            }
+            DisplayName = $Rule.PolicyName
+            Description = $Rule.Description
+
+            # Create the conditions, controls, and session objects for Graph API
+            Conditions = @{
+                Users = @{}
+                Applications = @{}
+            }
+            GrantControls = @{}
+            SessionControls = @{}
+        }
+
+        # Resolve the OIDs
+
+        # INCLUDED usernames
+        if ($($TempObject.Definition.Usernames.Include).count -gt 0) {
+            foreach ($user in $($TempObject.Definition.Usernames.Include)) {
+                if ($User -in @("All")) {
+                    $TempObject.WIP.UserOIDs.Include += "All"
+                } elseif ($User -ne "" -and $null -ne $User) {
+                    try {
+                        $userObj = Get-MgUser -UserId $user -ErrorAction Stop
+                        $TempObject.WIP.UserOIDs.Include += $userObj.Id
+                    } catch {
+                        Write-Warning "Could not find user: $user"
+                    }
+                }
+            }
+        }
+        
+        # EXCLUDED usernames
+        if ($($TempObject.Definition.Usernames.Exclude).count -gt 0) {
+            foreach ($user in $($TempObject.Definition.Usernames.Exclude)) {
+                if ($user -ne "" -and $null -ne $user) {
+                    try {
+                        $userObj = Get-MgUser -UserId $user -ErrorAction Stop
+                        $TempObject.WIP.UserOIDs.Exclude += $userObj.Id
+                    } catch {
+                        Write-Warning "Could not find user: $user"
+                    }
+                }
+            }
+        }
+    
+        # INCLUDED and EXCLUDED GroupNames
+        foreach ($Group in $($TempObject.Definition.GroupNames.Include)) {
+        
+            if ($Group -in @("All", "GuestsOrExternalUsers")) {
+                # These are special user identifiers, not group names
+                # Add them to UserOIDs instead
+                if ($Group -notin $TempObject.WIP.UserOIDs.Include) {
+                    $TempObject.WIP.UserOIDs.Include += $Group
+                }
+            } elseif ($Group -ne "" -and $null -ne $Group) {
+                try {
+                    $groupObj = Get-MgGroup -search "displayName:$($Group)" -ConsistencyLevel eventual -ErrorAction Stop
+                    if ($groupObj) {
+                        # Handle if multiple groups returned
+                        if ($groupObj -is [array]) {
+                            $TempObject.WIP.GroupOIDs.Include += $groupObj[0].Id
+                            if ($groupObj.Count -gt 1) {
+                                Write-Warning "Multiple groups found with name '$Group', using first match"
+                            }
+                        } else {
+                            $TempObject.WIP.GroupOIDs.Include += $groupObj.Id
+                        }
+                    } else {
+                        Write-Warning "Could not find group: $Group"
+                    }
+                } catch {
+                    Write-Warning "Error finding group '$Group': $_"
+                }
+            }
+        }
+        
+        foreach ($Group in $($TempObject.Definition.GroupNames.Exclude)) {
+        
+            if ($Group -in @("All", "GuestsOrExternalUsers")) {
+                # These are special user identifiers, not group names
+                if ($Group -notin $TempObject.WIP.UserOIDs.Exclude) {
+                    $TempObject.WIP.UserOIDs.Exclude += $Group
+                }
+            } elseif ($Group -ne "" -and $null -ne $Group) {
+                try {
+                    $groupObj = Get-MgGroup -search "displayName:$($Group)" -ConsistencyLevel eventual -ErrorAction Stop
+                    if ($groupObj) {
+                        # Handle if multiple groups returned
+                        if ($groupObj -is [array]) {
+                            $TempObject.WIP.GroupOIDs.Exclude += $groupObj[0].Id
+                            if ($groupObj.Count -gt 1) {
+                                Write-Warning "Multiple groups found with name '$Group', using first match"
+                            }
+                        } else {
+                            $TempObject.WIP.GroupOIDs.Exclude += $groupObj.Id
+                        }
+                    } else {
+                        Write-Warning "Could not find group: $Group"
+                    }
+                } catch {
+                    Write-Warning "Error finding group '$Group': $_"
+                }
+            }
+        }
+
+        # INCLUDED and EXCLUDED Role OIDs
+        if ($TempObject.Definition.RoleOIDs.Include) {
+            $TempObject.WIP.RoleOIDs.Include = $TempObject.Definition.RoleOIDs.Include
+        }
+        if ($TempObject.Definition.RoleOIDs.Exclude) {
+            $TempObject.WIP.RoleOIDs.Exclude = $TempObject.Definition.RoleOIDs.Exclude
+        }
+
+        # Get all Pre-Existing GEO locations
+        $PreExistingLocations = Get-MgIdentityConditionalAccessNamedLocation -All | Where-Object -FilterScript { $_.Additionalproperties.'@odata.type' -eq "#microsoft.graph.countryNamedLocation" }
+        
+        # Pre-Resolve GEO locations to named locations, creating if necessary
+        if ($($TempObject.Definition.GeoRequired)) {
+
+            # INCLUDED
+            foreach ($Location in $($TempObject.Definition.GeoLocation.Include)) {
+                $Found = $PreExistingLocations | Where-Object -FilterScript { $Location -in $_.CountriesAndRegions }
+
+                if ($Found.count -gt 0) {
+                    $TempObject.WIP.LocationOIDs.Include += $Found.ID
+                } else {
+                    # Create new GEO
+                    $New = Create-GeoLocation -GeoAbbrev $Location
+                    # Add to Preexisting
+                    $PreExistingLocations += $New
+                    # Add to list of included OIDs
+                    $TempObject.WIP.LocationOIDs.Include += $new.ID
+                }
+            }
+
+            # EXCLUDED
+            foreach ($Location in $($TempObject.Definition.GeoLocation.Exclude)) {
+                $Found = $PreExistingLocations | Where-Object -FilterScript { $Location -in $_.CountriesAndRegions }
+
+                if ($Found.count -gt 0) {
+                    $TempObject.WIP.LocationOIDs.Exclude += $Found.ID
+                } else {
+                    # Create new GEO
+                    $New = Create-GeoLocation -GeoAbbrev $Location
+                    # Add to Preexisting
+                    $PreExistingLocations += $New
+                    # Add to list of included OIDs
+                    $TempObject.WIP.LocationOIDs.Exclude += $new.ID
+                }
+            }
+        }
+
+        # Applications
+        foreach ($App in $($TempObject.Definition.ApplicationNames.Include)) {
+            if ($App -in @("All", "AllTrusted")) {
+                $TempObject.WIP.AppOIDs.Include += $App
+            } else {
+                try {
+                    $appObj = Get-MgServicePrincipal -Search "displayName:$App" -consistencylevel eventual -ErrorAction Stop
+                    if ($appObj) {
+                        $TempObject.WIP.AppOIDs.Include += $appObj.AppId
+                    }
+                } catch {
+                    Write-Warning "Could not find application: $App"
+                }
+            }
+        }
+
+        foreach ($App in $($TempObject.Definition.ApplicationNames.Exclude)) {
+            if ($App -in @("All", "AllTrusted")) {
+                $TempObject.WIP.AppOIDs.Exclude += $App
+            } else {
+                try {
+                    $appObj = Get-MgServicePrincipal -Search "displayName:$App" -consistencylevel eventual -ErrorAction Stop
+                    if ($appObj) {
+                        $TempObject.WIP.AppOIDs.Exclude += $appObj.AppId
+                    }
+                } catch {
+                    Write-Warning "Could not find application: $App"
+                }
+            }
+        }
+
+        # Location Names
+        foreach ($Location in $($TempObject.Definition.LocationNames.Include)) {
+            if ($Location -in @("All", "AllTrusted")) {
+                $TempObject.WIP.LocationOIDs.Include += $Location
+            } else {
+                $locationObj = Get-MgIdentityConditionalAccessNamedLocation -All | Where-Object -FilterScript { $_.DisplayName -eq $Location }
+                if ($locationObj) {
+                    $TempObject.WIP.LocationOIDs.Include += $locationObj.Id
+                }
+            }
+        }
+
+        foreach ($Location in $($TempObject.Definition.LocationNames.Exclude)) {
+            if ($Location -in @("All", "AllTrusted")) {
+                $TempObject.WIP.LocationOIDs.Exclude += $Location
+            } else {
+                $locationObj = Get-MgIdentityConditionalAccessNamedLocation -All | Where-Object -FilterScript { $_.DisplayName -eq $Location }
+                if ($locationObj) {
+                    $TempObject.WIP.LocationOIDs.Exclude += $locationObj.Id
+                }
+            }
+        }
+
+        # Build Conditions object for Microsoft Graph API
+        
+        # Users condition - only include non-empty arrays
+        $usersCondition = @{}
+        if ($TempObject.WIP.UserOIDs.Include.Count -gt 0) {
+            $usersCondition['IncludeUsers'] = $TempObject.WIP.UserOIDs.Include
+        }
+        if ($TempObject.WIP.UserOIDs.Exclude.Count -gt 0) {
+            $usersCondition['ExcludeUsers'] = $TempObject.WIP.UserOIDs.Exclude
+        }
+        if ($TempObject.WIP.GroupOIDs.Include.Count -gt 0) {
+            $usersCondition['IncludeGroups'] = $TempObject.WIP.GroupOIDs.Include
+        }
+        if ($TempObject.WIP.GroupOIDs.Exclude.Count -gt 0) {
+            $usersCondition['ExcludeGroups'] = $TempObject.WIP.GroupOIDs.Exclude
+        }
+        if ($TempObject.WIP.RoleOIDs.Include.Count -gt 0) {
+            $usersCondition['IncludeRoles'] = $TempObject.WIP.RoleOIDs.Include
+        }
+        if ($TempObject.WIP.RoleOIDs.Exclude.Count -gt 0) {
+            $usersCondition['ExcludeRoles'] = $TempObject.WIP.RoleOIDs.Exclude
+        }
+        
+        $TempObject.Conditions.Users = $usersCondition
+
+        # Applications condition
+        $appsCondition = @{}
+        
+        # IMPORTANT: Cannot mix IncludeApplications with IncludeUserActions
+        # If UserActions are specified, applications should be empty/excluded only
+        if ($TempObject.Definition.AppUserActions -and $TempObject.Definition.AppUserActions.Include -and $TempObject.Definition.AppUserActions.Include.Count -gt 0) {
+            # User Actions mode - do NOT include applications
+            $appsCondition['IncludeUserActions'] = $TempObject.Definition.AppUserActions.Include
+            
+            # Can still exclude applications even with user actions
+            if ($TempObject.WIP.AppOIDs.Exclude.Count -gt 0) {
+                $appsCondition['ExcludeApplications'] = $TempObject.WIP.AppOIDs.Exclude
+            }
+        } else {
+            # Normal application mode
+            if ($TempObject.WIP.AppOIDs.Include.Count -gt 0) {
+                $appsCondition['IncludeApplications'] = $TempObject.WIP.AppOIDs.Include
+            }
+            if ($TempObject.WIP.AppOIDs.Exclude.Count -gt 0) {
+                $appsCondition['ExcludeApplications'] = $TempObject.WIP.AppOIDs.Exclude
+            }
+        }
+        
+        $TempObject.Conditions.Applications = $appsCondition
+
+        # Locations condition (if defined)
+        if (($TempObject.WIP.LocationOIDs.Include.Count -gt 0) -or ($TempObject.WIP.LocationOIDs.Exclude.Count -gt 0)) {
+            $locationsCondition = @{}
+            if ($TempObject.WIP.LocationOIDs.Include.Count -gt 0) {
+                $locationsCondition['IncludeLocations'] = $TempObject.WIP.LocationOIDs.Include
+            }
+            if ($TempObject.WIP.LocationOIDs.Exclude.Count -gt 0) {
+                $locationsCondition['ExcludeLocations'] = $TempObject.WIP.LocationOIDs.Exclude
+            }
+            $TempObject.Conditions.Locations = $locationsCondition
+        }
+
+        # Device Platforms (if defined)
+        if (($TempObject.Definition.DevicePlatforms.Include -ne $Null -and $TempObject.Definition.DevicePlatforms.Include.Count -gt 0) -or 
+            ($TempObject.Definition.DevicePlatforms.Exclude -ne $Null -and $TempObject.Definition.DevicePlatforms.Exclude.Count -gt 0)) {
+            $platformsCondition = @{}
+            if ($TempObject.Definition.DevicePlatforms.Include.Count -gt 0) {
+                $platformsCondition['IncludePlatforms'] = $TempObject.Definition.DevicePlatforms.Include
+            }
+            if ($TempObject.Definition.DevicePlatforms.Exclude.Count -gt 0) {
+                $platformsCondition['ExcludePlatforms'] = $TempObject.Definition.DevicePlatforms.Exclude
+            }
+            $TempObject.Conditions.Platforms = $platformsCondition
+        }
+
+        # Client App Types (if defined)
+        if ($TempObject.Definition.ClientApps -and $TempObject.Definition.ClientApps.Include -and $TempObject.Definition.ClientApps.Include.Count -gt 0) {
+            $TempObject.Conditions.ClientAppTypes = $TempObject.Definition.ClientApps.Include
+        }
+
+        # Sign In Risk Levels (if defined)
+        if ($TempObject.Definition.SignInRisk -and $TempObject.Definition.SignInRisk.Count -gt 0) {
+            $TempObject.Conditions.SignInRiskLevels = $TempObject.Definition.SignInRisk
+        }
+
+        # Grant Controls
+        $TempObject.GrantControls = @{
+            Operator = $TempObject.Definition.ControlSettings.Operator
+            BuiltInControls = $TempObject.Definition.ControlSettings.BuiltInControls
+        }
+
+        # Session Controls
+        if ($TempObject.Definition.SessionControls) {
+            if (($TempObject.Definition.SessionControls.SignInFreq.Amount) -and ($TempObject.Definition.SessionControls.SignInFreq.Units)) {
+                $TempObject.SessionControls = @{
+                    SignInFrequency = @{
+                        Value = $TempObject.Definition.SessionControls.SignInFreq.Amount
+                        Type = $TempObject.Definition.SessionControls.SignInFreq.Units
+                        IsEnabled = $true
+                    }
+                }
+            }
+        }
+
+        # Done building this rule, add TempObject to running list "FinalCollection"
+        $FinalCollection += $TempObject
+        #pause
+    }
+
+    # Done Building ALL rules, return FinalCollection
+    return $FinalCollection
+}
 
 function Build-NamedLocationString {
     param(
@@ -630,8 +953,8 @@ function Prepare-InitMenu {
 
 $BeginningString=@"
 You are connected to AzureAD.
-    Tenant: $($InputVars.AzureConn.TenantDomain)
-    User:   $($InputVars.AzureConn.Account)
+    Tenant: $($InputVars.GraphConn.TenantID)
+    User:   $($InputVars.GraphConn.Account)
 
 The following groups have been found and will be used:
     Enable MFA Group:             $(($InputVars.Groups.Where({$_.Internal -eq 'EnableMFA'})).name)
@@ -645,7 +968,7 @@ The following BreakGlass account has been found:
 The following NamedLocations have been found:
 {0}
 
-The following Conditional Access Policies have been found in $($InputVars.AzureConn.TenantDomain)
+The following Conditional Access Policies have been found in $($InputVars.GraphConn.TenantID)
 {1}
 
 Choose an option to proceed:
@@ -834,7 +1157,7 @@ function Do-InitialPrompt{
 Function New-ControlVars {
     $ControlVars = @{
         Groups = @(
-            [pscustomobject]@{Internal = "EnableMFA"; SearchString = "365MFA"; Name = $null},
+            [pscustomobject]@{Internal = "EnableMFA"; SearchString = "Enable*MFA"; Name = $null},
             [pscustomobject]@{Internal = "RestrictExternal"; SearchString = "RestrictExternal"; Name = $null},
             [pscustomobject]@{Internal = "MFACatchAll"; SearchString = "MFACatchAll"; Name = $null},
             [pscustomobject]@{Internal = "ExternalRegistration"; SearchString = "ExternalRegistration"; Name = $null}
@@ -843,7 +1166,7 @@ Function New-ControlVars {
         ExistingRules = @()
         BreakGlass = @{SearchString="BreakGlass"; Name=$null}
         AllGroups = @()
-        AzureConn = $null
+        GraphConn = $null
         BaseDir = if ($psISE) {Split-Path -Path $psISE.CurrentFile.FullPath} else {$PSScriptRoot}
         RepoFilter = "*.ps1" 
         BuiltRules = @()
@@ -877,7 +1200,8 @@ Function Import-CAData {
 Function Reconfig-SearchStrings {
     param($InputVars)
 
-    $InputVars = $ControlVars
+    #$InputVars = $ControlVars
+$StrOut = @"
     The following groups have been found and will be used:
     Enable MFA Group:             $(($InputVars.Groups.Where({$_.Internal -eq 'EnableMFA'})).name)
     Restrict External Group:      $(($InputVars.Groups.Where({$_.Internal -eq 'RestrictExternal'})).name)
@@ -886,7 +1210,7 @@ Function Reconfig-SearchStrings {
 
 The following BreakGlass account has been found:
     $($InputVars.BreakGlass.name)
-
+"@
     $Max = @{
         ID = 5
         Description = ($InputVars.Groups.Internal | Sort-Object -Descending | Select-Object -First 1).length + 2
@@ -974,14 +1298,65 @@ do {
             $SelectedCollection = PromptWhichOnes_TwoDataColumns -InputArray $($ControlVars.BuiltRules)
             pause
             #Loop through each prepared RuleDef and create it
-                foreach ($Policy in $SelectedCollection) {
-                write-output "Creating Policy: $($Policy.DisplayName)"
-                New-AzureADMSConditionalAccessPolicy -DisplayName "$($Policy.DisplayName)" `
-                                                    -State $($Policy.Definition.Status) `
-                                                    -Conditions $($Policy.Conditions) `
-                                                    -GrantControls $($Policy.Controls) `
-                                                    -SessionControls $($Policy.Session)
-                }
+                Write-Information ""
+Write-Information "=========================================="
+Write-Information "Starting Policy Creation Process"
+Write-Information "=========================================="
+Write-Information ""
+
+# Track success and failures
+$successCount = 0
+$failureCount = 0
+$createdPolicies = @()
+$failedPolicies = @()
+
+# Loop through each prepared RuleDef and create it
+foreach ($Policy in $SelectedCollection) {
+    Write-Output "Creating Policy: $($Policy.DisplayName)"
+    
+    # Build the parameters for the new conditional access policy
+    $policyParams = @{
+        DisplayName = "$($Policy.DisplayName)"
+        State = $Policy.Definition.Status.ToLower()
+    }
+    
+    # Only add Conditions if it has content
+    if ($Policy.Conditions.Count -gt 0) {
+        # Clean up any empty hashtables within conditions
+        $cleanConditions = @{}
+        foreach ($key in $Policy.Conditions.Keys) {
+            $value = $Policy.Conditions[$key]
+            # Only include if it's not an empty hashtable
+            if ($value -is [hashtable] -and $value.Count -gt 0) {
+                $cleanConditions[$key] = $value
+            } elseif ($value -isnot [hashtable]) {
+                $cleanConditions[$key] = $value
+            }
+        }
+        
+        if ($cleanConditions.Count -gt 0) {
+            $policyParams['Conditions'] = $cleanConditions
+        }
+    }
+    
+    # Only add GrantControls if it has content
+    if ($Policy.GrantControls.Count -gt 0) {
+        $policyParams['GrantControls'] = $Policy.GrantControls
+    }
+    
+    # Only add SessionControls if they exist and have content
+    if ($Policy.SessionControls.Count -gt 0) {
+        $policyParams['SessionControls'] = $Policy.SessionControls
+    }
+    
+    try {
+        New-MgIdentityConditionalAccessPolicy -BodyParameter $policyParams -debug
+        Write-Information "Successfully created policy: $($Policy.DisplayName)"
+    } catch {
+        Write-Error "Failed to create policy $($Policy.DisplayName): $_"
+    }
+}
+pause
         }
         8 {$Continue = $False }
         9 {Export-CAData -InputVars $ControlVars}

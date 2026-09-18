@@ -9,7 +9,7 @@
         Exclude = $BreakGlass
     }
     GroupNames = @{
-        Include = @("Enable-O365MFA");
+        Include = $GroupInclude_IntunePolicies;
         Exclude = @()
     }
 
@@ -29,6 +29,6 @@
         ClientApps = @{Include = @(); Exclude = @()}
 
 
-    ControlSettings = @{Operator = "OR"; BuiltInControls = @('MFA','CompliantDevice')}
+    ControlSettings = @{Operator = "OR"; BuiltInControls = @('mfa','CompliantDevice')}
     SessionControls = @{SignInFreq = @{Amount = 1; Units = "Hours"}}
 }

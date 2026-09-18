@@ -32,7 +32,7 @@
         ClientApps = @{Include = @(); Exclude = @()}
 
 
-    ControlSettings = @{Operator = "OR"; BuiltInControls = @('MFA')}
+    ControlSettings = @{Operator = "OR"; BuiltInControls = @('mfa')}
     #SessionControls = @{SignInFreq = @{Amount = 1; Units = "Hours"}}
     #SessionControls = @{SignInFreq = @{}}
 }

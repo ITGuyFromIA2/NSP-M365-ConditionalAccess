@@ -30,6 +30,6 @@
         ClientApps = @{Include = @(); Exclude = @()}
 
 
-    ControlSettings = @{Operator = "OR"; BuiltInControls = @('MFA','CompliantApplication')}
+    ControlSettings = @{Operator = "OR"; BuiltInControls = @('mfa','CompliantApplication')}
     #SessionControls = @{SignInFreq = @{Amount = 30; Units = "Days"}}
 }

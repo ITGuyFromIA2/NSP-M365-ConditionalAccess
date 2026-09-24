@@ -47,7 +47,10 @@ AfterAll {
 
 Describe 'Get-NSPConditionalAccessInventory' {
     BeforeEach {
-        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-1'; Scopes = $script:allScopes } } -ModuleName NSP.M365.ConditionalAccess
+        $recordDirectory = Join-Path $TestDrive 'Config\Local\AppRegistrations'
+        New-Item -ItemType Directory -Path $recordDirectory -Force | Out-Null
+        @{ TenantId = 'tenant-1'; TenantDomain = 'fixture.onmicrosoft.com'; ClientId = 'client-1' } | ConvertTo-Json | Set-Content (Join-Path $recordDirectory 'tenant-1.json')
+        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-1'; ClientId = 'client-1'; Scopes = $script:allScopes } } -ModuleName NSP.M365.ConditionalAccess
         Set-NSPGraphTransport -Name Fake -Responder (Get-FakeInventoryResponder)
     }
 
@@ -56,7 +59,7 @@ Describe 'Get-NSPConditionalAccessInventory' {
     }
 
     It 'reads only, and captures tenant identity and hybrid state' {
-        $inventory = Get-NSPConditionalAccessInventory
+        $inventory = Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive
         $inventory.TenantId | Should -Be 'tenant-1'
         $inventory.TenantDomain | Should -Be 'fixture.onmicrosoft.com'
         $inventory.Hybrid | Should -BeTrue
@@ -67,7 +70,7 @@ Describe 'Get-NSPConditionalAccessInventory' {
     }
 
     It 'includes only unambiguous applications in the Directory lookup' {
-        $inventory = Get-NSPConditionalAccessInventory
+        $inventory = Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive
         $inventory.Directory.Applications.Keys | Should -Be @('Microsoft Intune')
         $inventory.Directory.Applications['Microsoft Intune'] | Should -Be 'appid-intune'
         $inventory.MissingApplications | Should -Be @('Apple Business Manager')
@@ -76,7 +79,7 @@ Describe 'Get-NSPConditionalAccessInventory' {
     }
 
     It 'checks the role table against the tenant role templates' {
-        $check = @((Get-NSPConditionalAccessInventory).RoleTableCheck)
+        $check = @((Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive).RoleTableCheck)
         $check.Count | Should -Be $script:roleTable.Count
         ($check | Where-Object Name -eq 'GlobalAdministrator').Status | Should -Be 'Match'
         ($check | Where-Object Name -eq 'SharePointAdministrator').Status | Should -Be 'Match'
@@ -92,14 +95,25 @@ Describe 'Get-NSPConditionalAccessInventory' {
 
     It 'refuses when the organization does not match the session tenant' {
         Set-NSPGraphTransport -Name Fake -Responder (Get-FakeInventoryResponder -OrganizationId 'tenant-other')
-        { Get-NSPConditionalAccessInventory } | Should -Throw '*does not match the session tenant*'
+        { Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive } | Should -Throw '*does not match the session tenant*'
+    }
+
+    It 'refuses a session from another app even when it has every scope' {
+        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-1'; ClientId = 'sdk-default-app'; Scopes = $script:allScopes } } -ModuleName NSP.M365.ConditionalAccess
+        { Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive } | Should -Throw "*signed in as app sdk-default-app*-Tenant 'fixture.onmicrosoft.com'*"
+        @((Get-NSPGraphTransport).CallLog).Count | Should -Be 0 -Because 'nothing is read before the session is accepted'
+    }
+
+    It 'refuses a tenant without a recorded registration' {
+        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-9'; ClientId = 'client-1'; Scopes = $script:allScopes } } -ModuleName NSP.M365.ConditionalAccess
+        { Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive } | Should -Throw '*has no recorded NSP-M365-ConditionalAccess registration*'
     }
 
     It 'refuses without a session that has every scope' {
-        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-1'; Scopes = @('Policy.Read.All') } } -ModuleName NSP.M365.ConditionalAccess
-        { Get-NSPConditionalAccessInventory } | Should -Throw '*lacks*'
+        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-1'; ClientId = 'client-1'; Scopes = @('Policy.Read.All') } } -ModuleName NSP.M365.ConditionalAccess
+        { Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive } | Should -Throw '*lacks*'
         Mock Connect-NSPGraph { $null } -ModuleName NSP.M365.ConditionalAccess
-        { Get-NSPConditionalAccessInventory } | Should -Throw '*No Graph session*'
+        { Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive } | Should -Throw '*No Graph session*'
     }
 }
 

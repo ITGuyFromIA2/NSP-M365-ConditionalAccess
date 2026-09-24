@@ -3,8 +3,9 @@ function Get-NSPConditionalAccessInventory {
     .SYNOPSIS
         Read-only snapshot of a tenant's Conditional Access state and the directory objects policies depend on.
     .DESCRIPTION
-        Makes GET requests only. Requires a session for the tenant from
-        Connect-NSPConditionalAccessGraph. Captures:
+        Makes GET requests only. Requires a session signed in as this tool's own app, from
+        Connect-NSPConditionalAccessGraph. Any other session is refused, even one with the right
+        scopes. Captures:
           - organization identity and hybrid state (onPremisesSyncEnabled);
           - every Conditional Access policy and named location;
           - security groups, with sync state (used to bind group slots and spot duplicate names);
@@ -19,7 +20,7 @@ function Get-NSPConditionalAccessInventory {
         -Save writes the snapshot under .nsp-conditionalaccess\inventory\<TenantId>\ (Git-ignored).
         It contains client identifiers and must never be committed.
     .EXAMPLE
-        Connect-NSPConditionalAccessGraph -Tenant contoso.onmicrosoft.com
+        Connect-NSPConditionalAccessGraph -Tenant 'contoso.onmicrosoft.com'
         $inventory = Get-NSPConditionalAccessInventory -Save
     #>
     [CmdletBinding()]
@@ -30,10 +31,7 @@ function Get-NSPConditionalAccessInventory {
     )
 
     Import-NSPM365Graph
-    $context = Connect-NSPGraph -Scopes @(Get-NSPConditionalAccessGraphScopes) -Optional
-    if (-not $context) { throw 'No Graph session. Run Connect-NSPConditionalAccessGraph -Tenant <tenant> first.' }
-    $missing = @(Get-NSPConditionalAccessGraphScopes | Where-Object { $_ -notin @($context.Scopes) })
-    if ($missing.Count) { throw "The Graph session lacks $($missing -join ', '). Run Connect-NSPConditionalAccessGraph -Tenant <tenant>." }
+    $context = Assert-NSPConditionalAccessSession -ConfigRoot $ConfigRoot
 
     if (-not $PSBoundParameters.ContainsKey('ApplicationName')) {
         $ApplicationName = @(Get-NSPConditionalAccessDefinition | ForEach-Object {

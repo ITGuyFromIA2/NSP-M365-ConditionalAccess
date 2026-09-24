@@ -29,7 +29,7 @@ Register-NSPConditionalAccessAppRegistration                 # sign in as a tena
 Register-NSPConditionalAccessAppRegistration -Execute        # confirm prompt names the tenant + actions
 
 # 2. Sign in as that app, then take a read-only snapshot.
-Connect-NSPConditionalAccessGraph -Tenant <tenant-id-or-default-domain>
+Connect-NSPConditionalAccessGraph -Tenant 'contoso.onmicrosoft.com'   # tenant ID or default domain, quoted
 $inventory = Get-NSPConditionalAccessInventory -Save
 $inventory.RoleTableCheck | Where-Object Status -ne 'Match'
 ```

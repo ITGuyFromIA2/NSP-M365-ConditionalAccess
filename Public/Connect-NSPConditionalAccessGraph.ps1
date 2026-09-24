@@ -7,7 +7,7 @@ function Connect-NSPConditionalAccessGraph {
         Register-NSPConditionalAccessAppRegistration. An existing session that already matches
         the app, tenant, and scopes is reused without prompting.
     .EXAMPLE
-        Connect-NSPConditionalAccessGraph -Tenant contoso.onmicrosoft.com
+        Connect-NSPConditionalAccessGraph -Tenant 'contoso.onmicrosoft.com'
     #>
     [CmdletBinding()]
     param(

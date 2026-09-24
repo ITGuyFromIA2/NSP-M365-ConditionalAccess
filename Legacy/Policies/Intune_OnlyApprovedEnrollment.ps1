@@ -6,7 +6,6 @@
 
     UserNames = @{
         Include = @("All")
-        #Exclude = @("breakglass@tenant.example")
         Exclude = $BreakGlass
     }
     GroupNames = @{

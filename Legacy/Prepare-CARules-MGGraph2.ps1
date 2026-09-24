@@ -544,7 +544,7 @@ $EnableExternalRegistration = "Group-EnableExternalRegistration"
 $US = "US Region"
 
 # Accounts
-$BreakGlass = @("breakglass@tenant.example")
+$BreakGlass = @("breakglass@<tenant>.onmicrosoft.com")  # set per tenant before running
 
 # Don't change the stuff below unless you have a good reason
 $GroupInclude_BasePolicies = @("$($EnableMFA)", "$($MFACatchall)")

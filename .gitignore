@@ -1,0 +1,19 @@
+# Local operator state and tenant-specific configuration. Tenant profiles, inventories,
+# plans, run journals, and exports contain client identifiers and never belong in Git.
+.nsp-conditionalaccess/
+Config/Local/
+*Export*.xml
+
+# Credentials
+*.pfx
+*.p12
+*.pem
+*.key
+*.sec
+secrets*.psd1
+*.local.ps1
+
+# Test output
+TestResults*.xml
+coverage*.xml
+/.pester/

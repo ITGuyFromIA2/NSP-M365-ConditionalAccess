@@ -8,7 +8,7 @@
 
     Users = @{
         IncludeGroups = @('{Group:EnableMFA}', '{Group:MFACatchAll}')
-        ExcludeUsers = @('{BreakGlass}')
+        ExcludeUsers = @('{BreakGlass}', '{ServiceAccounts}')
     }
     Applications = @{
         Include = @('{App:Apple Business Manager}')

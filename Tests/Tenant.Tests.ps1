@@ -19,14 +19,33 @@ BeforeAll {
             'Microsoft Intune' = @(@{ id = 'sp-1'; appId = 'appid-intune'; displayName = 'Microsoft Intune' })
             'Microsoft Intune Enrollment' = @(@{ id = 'sp-2'; appId = 'appid-a' }, @{ id = 'sp-3'; appId = 'appid-b' })
         }
+        $admin = '11111111-1111-1111-1111-111111111111'
+        $sync = '22222222-2222-2222-2222-222222222222'
+        $deleted = '33333333-3333-3333-3333-333333333333'
+        $people = @{
+            $admin = @{ id = $admin; displayName = 'admin'; userPrincipalName = 'admin-upn'; accountEnabled = $true; onPremisesSyncEnabled = $null }
+            $sync = @{ id = $sync; displayName = 'Sync account'; userPrincipalName = 'sync-upn'; accountEnabled = $true; onPremisesSyncEnabled = $null }
+        }
+        $policies = @(
+            @{ id = 'pol-1'; displayName = 'Legacy policy'; conditions = @{ users = @{ includeUsers = @('All'); excludeUsers = @($admin, $sync, $deleted) } } }
+            @{ id = 'pol-2'; displayName = 'Other policy'; conditions = @{ users = @{ includeUsers = @(); excludeUsers = @($admin) } } }
+        )
         {
             param($Method, $Uri)
             if ($Method -ne 'GET') { throw "Inventory must not write: $Method $Uri" }
             $decoded = [uri]::UnescapeDataString($Uri) -replace '^v1\.0/', ''
             $path = $decoded -replace '\?.*$', ''
+            if ($path -match '^users/(.+)$') {
+                if ($people.ContainsKey($Matches[1])) { return $people[$Matches[1]] }
+                throw "Request_ResourceNotFound: Resource '$($Matches[1])' does not exist"
+            }
+            if ($path -eq 'roleManagement/directory/roleAssignments') {
+                if ($decoded -match 'd29b2b05-8046-44ba-8758-1e26182fcf32') { return @{ value = @(@{ principalId = $sync }) } }
+                return @{ value = @() }
+            }
             switch ($path) {
                 'organization' { return @{ value = @(@{ id = $orgId; onPremisesSyncEnabled = $true; verifiedDomains = @(@{ name = 'fixture.onmicrosoft.com'; isDefault = $true }) }) } }
-                'identity/conditionalAccess/policies' { return @{ value = @(@{ id = 'pol-1'; displayName = 'Legacy policy' }) } }
+                'identity/conditionalAccess/policies' { return @{ value = $policies } }
                 'identity/conditionalAccess/namedLocations' { return @{ value = @(@{ id = 'loc-1'; displayName = 'US Region' }) } }
                 'groups' { return @{ value = @(@{ id = 'g-1'; displayName = 'Group-EnableO365MFA'; onPremisesSyncEnabled = $true }, @{ id = 'g-2'; displayName = 'Group-EnableO365MFA'; onPremisesSyncEnabled = $null }) } }
                 'users' { return @{ value = @(@{ id = 'u-1'; userPrincipalName = 'breakglass-upn' }) } }
@@ -63,10 +82,29 @@ Describe 'Get-NSPConditionalAccessInventory' {
         $inventory.TenantId | Should -Be 'tenant-1'
         $inventory.TenantDomain | Should -Be 'fixture.onmicrosoft.com'
         $inventory.Hybrid | Should -BeTrue
-        @($inventory.Policies).Count | Should -Be 1
+        @($inventory.Policies).Count | Should -Be 2
         @($inventory.Groups).Count | Should -Be 2 -Because 'duplicate group names are kept for review, not collapsed'
         @($inventory.BreakGlassCandidates).Count | Should -Be 1
         @((Get-NSPGraphTransport).CallLog | Where-Object Method -ne 'GET').Count | Should -Be 0
+    }
+
+    It 'resolves users referenced by policies, most-excluded first, keeping deleted ones as NotFound' {
+        $users = @((Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive).ReferencedUsers)
+        $users.Count | Should -Be 3
+        $users[0].DisplayName | Should -Be 'admin'
+        $users[0].ExcludedBy | Should -Be @('Legacy policy', 'Other policy')
+        $users[0].IsSyncAccount | Should -BeFalse
+        ($users | Where-Object DisplayName -eq 'Sync account').IsSyncAccount | Should -BeTrue
+        $gone = $users | Where-Object Id -eq '33333333-3333-3333-3333-333333333333'
+        $gone.Status | Should -Be 'NotFound'
+        $gone.ExcludedBy | Should -Be @('Legacy policy')
+    }
+
+    It 'detects directory sync accounts from the sync roles' {
+        $sync = @((Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive).SyncAccounts)
+        $sync.Count | Should -Be 1
+        $sync[0].DisplayName | Should -Be 'Sync account'
+        $sync[0].SyncRole | Should -Be 'Directory Synchronization Accounts'
     }
 
     It 'includes only unambiguous applications in the Directory lookup' {

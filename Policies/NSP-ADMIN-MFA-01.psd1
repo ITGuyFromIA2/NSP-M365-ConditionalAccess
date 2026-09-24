@@ -25,7 +25,7 @@
             '{Role:UserAdministrator}'
             '{Role:GlobalAdministrator}'
         )
-        ExcludeUsers = @('{BreakGlass}')
+        ExcludeUsers = @('{BreakGlass}', '{ServiceAccounts}')
     }
     Applications = @{
         Include = @('All')

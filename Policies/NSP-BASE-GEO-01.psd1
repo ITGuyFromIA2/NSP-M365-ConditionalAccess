@@ -8,7 +8,7 @@
 
     Users = @{
         IncludeUsers = @('All')
-        ExcludeUsers = @('{BreakGlass}')
+        ExcludeUsers = @('{BreakGlass}', '{ServiceAccounts}')
     }
     Applications = @{
         Include = @('All')

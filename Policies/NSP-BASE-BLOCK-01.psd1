@@ -8,7 +8,7 @@
 
     Users = @{
         IncludeGroups = @('{Group:RestrictExternal}')
-        ExcludeUsers = @('{BreakGlass}')
+        ExcludeUsers = @('{BreakGlass}', '{ServiceAccounts}')
     }
     Applications = @{
         Include = @('All')

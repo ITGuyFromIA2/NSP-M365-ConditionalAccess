@@ -8,7 +8,7 @@
 
     Users = @{
         IncludeGroups = @('{Group:EnableMFA}')
-        ExcludeUsers = @('{BreakGlass}')
+        ExcludeUsers = @('{BreakGlass}', '{ServiceAccounts}')
     }
     Applications = @{
         Include = @('All')

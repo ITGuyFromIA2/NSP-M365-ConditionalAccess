@@ -27,6 +27,13 @@ function Resolve-NSPConditionalAccessReference {
         'BreakGlass' {
             Get-BoundId (Get-NSPConditionalAccessMapValue $TenantProfile 'BreakGlass') '{BreakGlass}'
         }
+        'ServiceAccounts' {
+            # Unlike breakglass, a tenant may legitimately have none, but the profile must say so
+            # explicitly (Ids: []). A missing entry means the exclusions were never reviewed.
+            $binding = Get-NSPConditionalAccessMapValue $TenantProfile 'ServiceAccounts'
+            if ($null -eq $binding) { throw "$Context : {ServiceAccounts} has not been reviewed in the tenant profile (set Ids to [] if there are none)." }
+            @(Get-NSPConditionalAccessMapValue $binding 'Ids' | Where-Object { $_ })
+        }
         'Group' {
             $groups = Get-NSPConditionalAccessMapValue $TenantProfile 'Groups'
             Get-BoundId (Get-NSPConditionalAccessMapValue $groups $Name) "{Group:$Name}"

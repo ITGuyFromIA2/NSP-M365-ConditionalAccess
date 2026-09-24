@@ -90,6 +90,21 @@ Describe 'Resolve-NSPConditionalAccessPolicy output' {
         $body.conditions.users.excludeUsers | Should -Be @('bg')
     }
 
+    It 'treats {ServiceAccounts} as reviewed-empty, bound, or unreviewed' {
+        $definition = Get-TestDefinition -Users @{ IncludeGroups = @('{Group:EnableMFA}'); ExcludeUsers = @('{BreakGlass}', '{ServiceAccounts}') }
+
+        $body = Resolve-NSPConditionalAccessPolicy -Definition $definition -TenantProfile (Get-FixtureProfile)
+        $body.conditions.users.excludeUsers | Should -Be @('id-user-breakglass') -Because 'an explicit empty list adds nothing'
+
+        $tenantProfile = Get-FixtureProfile
+        $tenantProfile.ServiceAccounts.Ids = @('id-user-sync')
+        $body = Resolve-NSPConditionalAccessPolicy -Definition $definition -TenantProfile $tenantProfile
+        $body.conditions.users.excludeUsers | Should -Be @('id-user-breakglass', 'id-user-sync')
+
+        $unreviewed = @{ BreakGlass = @{ Ids = @('bg') }; Groups = @{ EnableMFA = @{ Ids = @('g') } } }
+        { Resolve-NSPConditionalAccessPolicy -Definition $definition -TenantProfile $unreviewed } | Should -Throw '*{ServiceAccounts} has not been reviewed*'
+    }
+
     It 'resolves role names to template IDs' {
         $definition = Get-TestDefinition -Users @{ IncludeRoles = @('{Role:GlobalAdministrator}'); ExcludeUsers = @('{BreakGlass}') }
         $body = Resolve-NSPConditionalAccessPolicy -Definition $definition -TenantProfile (Get-FixtureProfile)

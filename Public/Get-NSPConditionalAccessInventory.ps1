@@ -9,7 +9,10 @@ function Get-NSPConditionalAccessInventory {
           - organization identity and hybrid state (onPremisesSyncEnabled);
           - every Conditional Access policy and named location;
           - security groups, with sync state (used to bind group slots and spot duplicate names);
-          - breakglass candidates (display name or UPN starting with 'breakglass');
+          - breakglass candidates by name (display name or UPN starting with 'breakglass');
+          - every user a policy includes or excludes by ID, resolved, with the policies that
+            reference it, sorted by how many policies exclude it (NotFound if since deleted);
+          - directory sync accounts (members of either directory-sync role);
           - directory role templates, cross-checked against the module's role table;
           - service principals for each application name the definitions reference.
 
@@ -61,6 +64,63 @@ function Get-NSPConditionalAccessInventory {
     $breakGlass = @(Invoke-NSPGraphCollection -Uri (Get-Query 'users' "startswith(displayName,'breakglass') or startswith(userPrincipalName,'breakglass')" 'id,displayName,userPrincipalName,accountEnabled,onPremisesSyncEnabled'))
     $roleTemplates = @(Invoke-NSPGraphCollection -Uri (Get-Query 'directoryRoleTemplates' -Select 'id,displayName'))
 
+    # Users are resolved once each. A user deleted since a policy referenced it is kept as NotFound:
+    # a stale exclusion is itself a finding, not an error.
+    $userCache = @{}
+    $lookupUser = {
+        param([string]$Id)
+        if ($userCache.ContainsKey($Id)) { return $userCache[$Id] }
+        $record = try {
+            $user = Invoke-NSPGraphRequest -Uri "users/$Id`?`$select=id,displayName,userPrincipalName,accountEnabled,onPremisesSyncEnabled"
+            [pscustomobject]@{
+                Id = $Id
+                Status = 'Found'
+                DisplayName = $user['displayName']
+                UserPrincipalName = $user['userPrincipalName']
+                AccountEnabled = $user['accountEnabled']
+                Synced = [bool]$user['onPremisesSyncEnabled']
+            }
+        } catch {
+            if ("$_" -notmatch 'Request_ResourceNotFound|NotFound|404') { throw }
+            [pscustomobject]@{ Id = $Id; Status = 'NotFound'; DisplayName = $null; UserPrincipalName = $null; AccountEnabled = $null; Synced = $null }
+        }
+        $userCache[$Id] = $record
+        $record
+    }
+
+    # Directory Synchronization Accounts, and On Premises Directory Sync Account for newer Entra Connect.
+    $syncRoles = @{
+        'd29b2b05-8046-44ba-8758-1e26182fcf32' = 'Directory Synchronization Accounts'
+        'a92aed5d-d78a-4d16-b381-09adb37eb3b0' = 'On Premises Directory Sync Account'
+    }
+    $syncAccounts = foreach ($roleId in $syncRoles.Keys | Sort-Object) {
+        $assignments = @(Invoke-NSPGraphCollection -Uri (Get-Query 'roleManagement/directory/roleAssignments' "roleDefinitionId eq '$roleId'" 'principalId,roleDefinitionId'))
+        foreach ($principalId in @($assignments | ForEach-Object { $_['principalId'] } | Sort-Object -Unique)) {
+            $user = & $lookupUser $principalId
+            $user | Select-Object *, @{ Name = 'SyncRole'; Expression = { $syncRoles[$roleId] } }
+        }
+    }
+    $syncIds = @($syncAccounts | ForEach-Object { $_.Id })
+
+    $references = [ordered]@{}
+    $guidPattern = '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+    foreach ($policy in $policies) {
+        $users = $policy['conditions']['users']
+        if (-not $users) { continue }
+        foreach ($direction in 'include', 'exclude') {
+            foreach ($id in @($users["$($direction)Users"] | Where-Object { $_ -match $guidPattern })) {
+                if (-not $references.Contains($id)) { $references[$id] = @{ include = [System.Collections.Generic.List[string]]::new(); exclude = [System.Collections.Generic.List[string]]::new() } }
+                $references[$id][$direction].Add($policy['displayName'])
+            }
+        }
+    }
+    $referencedUsers = foreach ($id in $references.Keys) {
+        & $lookupUser $id | Select-Object *,
+            @{ Name = 'ExcludedBy'; Expression = { $references[$id]['exclude'].ToArray() } },
+            @{ Name = 'IncludedBy'; Expression = { $references[$id]['include'].ToArray() } },
+            @{ Name = 'IsSyncAccount'; Expression = { $id -in $syncIds } }
+    }
+
     $applications = [ordered]@{}
     $ambiguous = [System.Collections.Generic.List[object]]::new()
     $notFound = [System.Collections.Generic.List[string]]::new()
@@ -97,6 +157,8 @@ function Get-NSPConditionalAccessInventory {
         NamedLocations = $namedLocations
         Groups = $groups
         BreakGlassCandidates = $breakGlass
+        ReferencedUsers = @($referencedUsers | Sort-Object { - @($_.ExcludedBy).Count }, DisplayName)
+        SyncAccounts = @($syncAccounts)
         RoleTemplates = $roleTemplates
         RoleTableCheck = @($roleTableCheck)
         Directory = [ordered]@{ Applications = $applications }

@@ -33,7 +33,7 @@ Omit anything you don't use. Every value is either a **reference**, resolved per
 | Field | References | Keywords / values |
 |---|---|---|
 | `Users.IncludeUsers` | `{BreakGlass}` | `All`, `None`, `GuestsOrExternalUsers` |
-| `Users.ExcludeUsers` | `{BreakGlass}` | `GuestsOrExternalUsers` |
+| `Users.ExcludeUsers` | `{BreakGlass}`, `{ServiceAccounts}` | `GuestsOrExternalUsers` |
 | `Users.Include/ExcludeGroups` | `{Group:<Slot>}` | — |
 | `Users.Include/ExcludeRoles` | `{Role:<Name>}` (see `Get-NSPConditionalAccessRoleTable`) | — |
 | `Applications.Include/Exclude` | `{App:<Service principal display name>}` | `All`, `None`, `Office365`, `MicrosoftAdminPortals` |
@@ -47,6 +47,11 @@ Omit anything you don't use. Every value is either a **reference**, resolved per
 Group slots in use: `EnableMFA`, `RestrictExternal`, `MFACatchAll`, `ExternalRegistration`. A
 slot binds to one or more object IDs in the tenant profile: the synced group, plus the
 `_azure` companion if there is one.
+
+`{BreakGlass}` must bind at least one account. `{ServiceAccounts}` holds accounts that must stay
+excluded without being breakglass, such as the directory sync account. A profile may record it as
+reviewed and empty (`Ids: []`), but a profile that lacks it entirely has not been reviewed and
+stops resolution. Every shipped definition excludes both.
 
 A reference that cannot be resolved for a tenant stops resolution with an error. It is never
 dropped.

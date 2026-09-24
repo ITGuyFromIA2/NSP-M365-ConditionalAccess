@@ -32,7 +32,19 @@ Register-NSPConditionalAccessAppRegistration -Execute        # confirm prompt na
 Connect-NSPConditionalAccessGraph -Tenant 'contoso.onmicrosoft.com'   # tenant ID or default domain, quoted
 $inventory = Get-NSPConditionalAccessInventory -Save
 $inventory.RoleTableCheck | Where-Object Status -ne 'Match'
+
+# 3. Build the tenant profile (offline, from the snapshot) and run the preflight.
+$tenantProfile = New-NSPConditionalAccessTenantProfile -Inventory $inventory -Interactive
+Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $tenantProfile.Path | Format-Table -Wrap
 ```
+
+The profile builder never picks breakglass for you. It lists the accounts that existing policies
+exclude, the directory-sync accounts, and any breakglass-named users, and asks you to sort each
+one. Group slots and country locations are proposed from the snapshot. A slot with no match is
+recorded as missing, for the planner to create.
+
+`ConvertTo-NSPConditionalAccessSanitizedInventory` turns a snapshot into a test fixture with every
+tenant identifier replaced. It refuses to return anything if an original identifier would survive.
 
 Registration uses the Graph SDK's default app with application-management scopes. Every later
 sign-in uses this tool's own app. Deleting `NSP-M365-ConditionalAccess` in the tenant revokes all

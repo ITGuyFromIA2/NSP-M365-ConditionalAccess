@@ -7,6 +7,10 @@
     "Ids": [ "id-user-breakglass" ],
     "Labels": [ "breakglass" ]
   },
+  "ServiceAccounts": {
+    "Ids": [],
+    "Labels": []
+  },
   "Groups": {
     "EnableMFA": { "Ids": [ "id-group-EnableMFA" ], "Labels": [ "Group-EnableO365MFA" ] },
     "RestrictExternal": { "Ids": [ "id-group-RestrictExternal" ], "Labels": [ "Group-RestrictExternalAccess" ] },

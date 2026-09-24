@@ -32,7 +32,7 @@ function Get-NSPConditionalAccessDefinitionSchema {
         }
         Lists = @(
             @{ Section = 'Users'; Key = 'IncludeUsers'; Target = 'users', 'includeUsers'; References = @('BreakGlass'); Keywords = $userKeywords }
-            @{ Section = 'Users'; Key = 'ExcludeUsers'; Target = 'users', 'excludeUsers'; References = @('BreakGlass'); Keywords = @('GuestsOrExternalUsers') }
+            @{ Section = 'Users'; Key = 'ExcludeUsers'; Target = 'users', 'excludeUsers'; References = @('BreakGlass', 'ServiceAccounts'); Keywords = @('GuestsOrExternalUsers') }
             @{ Section = 'Users'; Key = 'IncludeGroups'; Target = 'users', 'includeGroups'; References = @('Group'); Keywords = @() }
             @{ Section = 'Users'; Key = 'ExcludeGroups'; Target = 'users', 'excludeGroups'; References = @('Group'); Keywords = @() }
             @{ Section = 'Users'; Key = 'IncludeRoles'; Target = 'users', 'includeRoles'; References = @('Role'); Keywords = @() }
@@ -55,7 +55,7 @@ function Get-NSPConditionalAccessDefinitionSchema {
         GrantOperators = @('AND', 'OR')
         BuiltInControls = @('block', 'mfa', 'compliantDevice', 'domainJoinedDevice', 'approvedApplication', 'compliantApplication', 'passwordChange')
         SignInFrequencyTypes = @('hours', 'days')
-        ReferencePattern = '^\{(?<kind>BreakGlass|Group|Role|App|Location|Country)(:(?<name>[^{}]+))?\}$'
+        ReferencePattern = '^\{(?<kind>BreakGlass|ServiceAccounts|Group|Role|App|Location|Country)(:(?<name>[^{}]+))?\}$'
         IdPattern = '^NSP-[A-Z0-9]+-[A-Z0-9]+-\d{2}$'
     }
 }

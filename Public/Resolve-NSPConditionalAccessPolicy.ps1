@@ -53,7 +53,7 @@ function Resolve-NSPConditionalAccessPolicy {
                 } else {
                     $item
                 }
-                foreach ($value in @($values)) {
+                foreach ($value in @($values | Where-Object { $_ })) {
                     if (-not $resolved.Contains($value)) { $resolved.Add($value) }
                 }
             }

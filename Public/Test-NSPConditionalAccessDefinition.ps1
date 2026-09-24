@@ -96,9 +96,9 @@ function Test-NSPConditionalAccessDefinition {
                     $hasName = [bool]$Matches['name']
                     if ($kind -notin $spec.References) {
                         ConvertTo-Finding $d Error ReferencePlacement "$field cannot hold a {$kind} reference."
-                    } elseif ($kind -eq 'BreakGlass' -and $hasName) {
-                        ConvertTo-Finding $d Error ReferenceFormat "$field : {BreakGlass} takes no name."
-                    } elseif ($kind -ne 'BreakGlass' -and -not $hasName) {
+                    } elseif ($kind -in 'BreakGlass', 'ServiceAccounts' -and $hasName) {
+                        ConvertTo-Finding $d Error ReferenceFormat "$field : {$kind} takes no name."
+                    } elseif ($kind -notin 'BreakGlass', 'ServiceAccounts' -and -not $hasName) {
                         ConvertTo-Finding $d Error ReferenceFormat "$field : {$kind} needs a name, e.g. {${kind}:Name}."
                     }
                 } elseif ($item -cnotin $spec.Keywords) {

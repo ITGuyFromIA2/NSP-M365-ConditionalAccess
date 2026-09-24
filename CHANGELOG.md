@@ -11,5 +11,9 @@
 - Tenant access: `Register-NSPConditionalAccessAppRegistration` (own delegated app per tenant,
   plan-only by default), `Connect-NSPConditionalAccessGraph`, and read-only
   `Get-NSPConditionalAccessInventory` with a role-table check against the tenant's role templates.
+- `{ServiceAccounts}` exclusion kind for accounts that must stay excluded without being breakglass.
+- Inventory: policy-referenced users (resolved, including deleted ones) and directory-sync accounts.
+- `New-NSPConditionalAccessTenantProfile`, `Test-NSPConditionalAccessTenant` (lockout and
+  breakglass preflight), and `ConvertTo-NSPConditionalAccessSanitizedInventory`.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

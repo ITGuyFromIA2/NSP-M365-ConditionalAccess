@@ -9,11 +9,14 @@
     PowerShellVersion = '5.1'
     FunctionsToExport = @(
         'Connect-NSPConditionalAccessGraph'
+        'ConvertTo-NSPConditionalAccessSanitizedInventory'
         'Get-NSPConditionalAccessDefinition'
         'Get-NSPConditionalAccessInventory'
+        'New-NSPConditionalAccessTenantProfile'
         'Register-NSPConditionalAccessAppRegistration'
         'Resolve-NSPConditionalAccessPolicy'
         'Test-NSPConditionalAccessDefinition'
+        'Test-NSPConditionalAccessTenant'
     )
     CmdletsToExport = @()
     VariablesToExport = @()

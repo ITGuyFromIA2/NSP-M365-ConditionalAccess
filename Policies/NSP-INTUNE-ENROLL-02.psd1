@@ -9,7 +9,7 @@
     Users = @{
         IncludeUsers = @('All')
         IncludeGroups = @('{Group:EnableMFA}', '{Group:MFACatchAll}')
-        ExcludeUsers = @('{BreakGlass}')
+        ExcludeUsers = @('{BreakGlass}', '{ServiceAccounts}')
     }
     Applications = @{
         Include = @('{App:Microsoft Intune Enrollment}', '{App:Microsoft Intune}')

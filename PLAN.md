@@ -45,7 +45,7 @@ It is folded in at Phase 7 and shares the tenant profile.
 | Group naming | Keep the existing `Group-*` style for now. |
 | TravelMFA | Support both **per-country** and **per-trip** (layover) groups. Trip groups are on-prem, synced. |
 | Tenancy | One tenant at a time for v0.1; follow the NSP.M365.IntuneManager decision on concurrent multi-tenant. |
-| App registration | Start with the Graph SDK's default app (delegated). Build a general registration function in `NSP.M365.Graph`. The final registration model depends on the multi-tenant decision. |
+| App registration | **Own registration, one per client tenant for now (option A, decided 2026-09-24):** a public-client, delegated-only app named `NSP-M365-ConditionalAccess`, created in each client tenant by a plan-only-by-default bootstrap (the IntuneApps `Register-NSPIntuneWin32AppRegistration` model, generalized into `NSP.M365.Graph`). Consent lands on our app, not the shared Graph SDK app, and deleting the app revokes it. **Target is option B**, a single multi-tenant registration in NSP's tenant, adopted once demonstrable functionality earns buy-in. The design keeps that switch to a client-ID change: each tenant profile records its ClientId, and nothing else depends on how the app was created. |
 
 ### Defaults chosen during implementation (override freely)
 
@@ -216,7 +216,7 @@ saved-answers screen.
 | 0.5 | `NSP.M365.Graph` minimal: `Connect-NSPGraph` (extracted with its tests), `Invoke-NSPGraphRequest`/`Invoke-NSPGraphCollection`, transports `MgGraphRequest` + `Fake`. Repo `NSP-PoSHToolkits\NSP-Graph`. App-registration bootstrap still to extract. | **Done** |
 | 1 | Module skeleton: manifest, loader, `tools/Test-Repo.ps1`, analyzer settings, Pester module tests, docs | **Done** |
 | 2 | Definitions as data: 11 policies → `Policies/*.psd1` with standard codes; role table; `Get-`/`Test-NSPConditionalAccessDefinition`; offline `Resolve-NSPConditionalAccessPolicy`. Legacy bodies captured (`tools/Export-LegacyParityBodies.ps1`) and **all 11 match** after the documented normalization (`Tests/Parity.Tests.ps1`). | **Done** |
-| 3 | Tenant profile + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection | |
+| 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | |
 | 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | |
 | 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | |
 | 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | |
@@ -259,7 +259,9 @@ These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a 
 
 ## Open items
 
-- Multi-tenant concurrency and the final app-registration model (with NSP.M365.IntuneManager).
+- Multi-tenant concurrency (with NSP.M365.IntuneManager), and when to move from per-tenant
+  registrations (A) to one multi-tenant registration (B). Phase 3–4 output (recordings, drift
+  reports, the adoption plan for existing policies) is the demo material for that case.
 - Verify in a test tenant: nested-group evaluation (only matters if option B is ever
   used), group soft-match behavior, and whether any policy property can carry a marker.
 - Renaming NSP-IntuneApps to `NSP.M365.IntuneApps` is a separate change in that repo (psd1/psm1

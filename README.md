@@ -16,6 +16,28 @@ The roadmap and decision log are in [PLAN.md](PLAN.md). To write a policy, see
 - `Microsoft.Graph.Authentication` once tenant operations are implemented
 - A signed-in operator with the Conditional Access Administrator or Security Administrator role
 
+## First run in a tenant
+
+Needs `NSP.M365.Graph`, either installed or checked out as `NSP-PoSHToolkits\NSP-Graph`. It is loaded
+automatically. Run in a dev tenant before any client tenant.
+
+```powershell
+Import-Module .\NSP.M365.ConditionalAccess.psd1
+
+# 1. Create this tool's own app in the tenant. The first run only shows a plan.
+Register-NSPConditionalAccessAppRegistration                 # sign in as a tenant admin; review the plan
+Register-NSPConditionalAccessAppRegistration -Execute        # confirm prompt names the tenant + actions
+
+# 2. Sign in as that app, then take a read-only snapshot.
+Connect-NSPConditionalAccessGraph -Tenant <tenant-id-or-default-domain>
+$inventory = Get-NSPConditionalAccessInventory -Save
+$inventory.RoleTableCheck | Where-Object Status -ne 'Match'
+```
+
+Registration uses the Graph SDK's default app with application-management scopes. Every later
+sign-in uses this tool's own app. Deleting `NSP-M365-ConditionalAccess` in the tenant revokes all
+of its access.
+
 ## Validation
 
 ```powershell

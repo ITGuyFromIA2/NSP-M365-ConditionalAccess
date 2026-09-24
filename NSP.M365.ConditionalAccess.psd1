@@ -8,7 +8,10 @@
     Description = 'Conditional Access policy-as-code: declarative policy definitions, tenant profiles, drift-aware planning, and staged, approved execution against Microsoft Graph.'
     PowerShellVersion = '5.1'
     FunctionsToExport = @(
+        'Connect-NSPConditionalAccessGraph'
         'Get-NSPConditionalAccessDefinition'
+        'Get-NSPConditionalAccessInventory'
+        'Register-NSPConditionalAccessAppRegistration'
         'Resolve-NSPConditionalAccessPolicy'
         'Test-NSPConditionalAccessDefinition'
     )

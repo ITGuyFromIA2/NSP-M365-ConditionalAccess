@@ -1,0 +1,145 @@
+# Tenant-facing functions, run offline through NSP.M365.Graph's Fake transport.
+
+BeforeAll {
+    $repoRoot = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $repoRoot 'NSP.M365.ConditionalAccess.psd1') -Force -ErrorAction Stop
+    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph }
+    $script:allScopes = InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessGraphScopes }
+    $script:roleTable = InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessRoleTable }
+
+    function Get-FakeInventoryResponder {
+        param([string]$OrganizationId = 'tenant-1')
+        $orgId = $OrganizationId
+        $templates = foreach ($entry in $script:roleTable.GetEnumerator()) {
+            $name = ($entry.Key -creplace '([a-z])([A-Z])', '$1 $2') -replace 'Share Point', 'SharePoint'
+            if ($entry.Key -eq 'HelpdeskAdministrator') { $name = 'Help Desk Operator' }
+            if ($entry.Key -ne 'BillingAdministrator') { @{ id = $entry.Value; displayName = $name } }
+        }
+        $apps = @{
+            'Microsoft Intune' = @(@{ id = 'sp-1'; appId = 'appid-intune'; displayName = 'Microsoft Intune' })
+            'Microsoft Intune Enrollment' = @(@{ id = 'sp-2'; appId = 'appid-a' }, @{ id = 'sp-3'; appId = 'appid-b' })
+        }
+        {
+            param($Method, $Uri)
+            if ($Method -ne 'GET') { throw "Inventory must not write: $Method $Uri" }
+            $decoded = [uri]::UnescapeDataString($Uri) -replace '^v1\.0/', ''
+            $path = $decoded -replace '\?.*$', ''
+            switch ($path) {
+                'organization' { return @{ value = @(@{ id = $orgId; onPremisesSyncEnabled = $true; verifiedDomains = @(@{ name = 'fixture.onmicrosoft.com'; isDefault = $true }) }) } }
+                'identity/conditionalAccess/policies' { return @{ value = @(@{ id = 'pol-1'; displayName = 'Legacy policy' }) } }
+                'identity/conditionalAccess/namedLocations' { return @{ value = @(@{ id = 'loc-1'; displayName = 'US Region' }) } }
+                'groups' { return @{ value = @(@{ id = 'g-1'; displayName = 'Group-EnableO365MFA'; onPremisesSyncEnabled = $true }, @{ id = 'g-2'; displayName = 'Group-EnableO365MFA'; onPremisesSyncEnabled = $null }) } }
+                'users' { return @{ value = @(@{ id = 'u-1'; userPrincipalName = 'breakglass-upn' }) } }
+                'directoryRoleTemplates' { return @{ value = @($templates) } }
+                'servicePrincipals' {
+                    $null = $decoded -match "displayName eq '(.+?)'"
+                    return @{ value = @($apps[$Matches[1]]) }
+                }
+            }
+            throw "Unexpected request: $Uri"
+        }.GetNewClosure()
+    }
+}
+
+AfterAll {
+    Remove-Module NSP.M365.ConditionalAccess -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'Get-NSPConditionalAccessInventory' {
+    BeforeEach {
+        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-1'; Scopes = $script:allScopes } } -ModuleName NSP.M365.ConditionalAccess
+        Set-NSPGraphTransport -Name Fake -Responder (Get-FakeInventoryResponder)
+    }
+
+    AfterEach {
+        Set-NSPGraphTransport -Name MgGraphRequest
+    }
+
+    It 'reads only, and captures tenant identity and hybrid state' {
+        $inventory = Get-NSPConditionalAccessInventory
+        $inventory.TenantId | Should -Be 'tenant-1'
+        $inventory.TenantDomain | Should -Be 'fixture.onmicrosoft.com'
+        $inventory.Hybrid | Should -BeTrue
+        @($inventory.Policies).Count | Should -Be 1
+        @($inventory.Groups).Count | Should -Be 2 -Because 'duplicate group names are kept for review, not collapsed'
+        @($inventory.BreakGlassCandidates).Count | Should -Be 1
+        @((Get-NSPGraphTransport).CallLog | Where-Object Method -ne 'GET').Count | Should -Be 0
+    }
+
+    It 'includes only unambiguous applications in the Directory lookup' {
+        $inventory = Get-NSPConditionalAccessInventory
+        $inventory.Directory.Applications.Keys | Should -Be @('Microsoft Intune')
+        $inventory.Directory.Applications['Microsoft Intune'] | Should -Be 'appid-intune'
+        $inventory.MissingApplications | Should -Be @('Apple Business Manager')
+        $inventory.AmbiguousApplications[0].Name | Should -Be 'Microsoft Intune Enrollment'
+        $inventory.AmbiguousApplications[0].AppIds | Should -Be @('appid-a', 'appid-b')
+    }
+
+    It 'checks the role table against the tenant role templates' {
+        $check = @((Get-NSPConditionalAccessInventory).RoleTableCheck)
+        $check.Count | Should -Be $script:roleTable.Count
+        ($check | Where-Object Name -eq 'GlobalAdministrator').Status | Should -Be 'Match'
+        ($check | Where-Object Name -eq 'SharePointAdministrator').Status | Should -Be 'Match'
+        ($check | Where-Object Name -eq 'HelpdeskAdministrator').Status | Should -Be 'NameDiffers'
+        ($check | Where-Object Name -eq 'BillingAdministrator').Status | Should -Be 'Missing'
+    }
+
+    It 'saves the snapshot under the ignored inventory folder' {
+        $inventory = Get-NSPConditionalAccessInventory -Save -ConfigRoot $TestDrive
+        $inventory.SavedPath | Should -BeLike (Join-Path $TestDrive '.nsp-conditionalaccess\inventory\tenant-1\*.json')
+        (Get-Content $inventory.SavedPath -Raw | ConvertFrom-Json).TenantId | Should -Be 'tenant-1'
+    }
+
+    It 'refuses when the organization does not match the session tenant' {
+        Set-NSPGraphTransport -Name Fake -Responder (Get-FakeInventoryResponder -OrganizationId 'tenant-other')
+        { Get-NSPConditionalAccessInventory } | Should -Throw '*does not match the session tenant*'
+    }
+
+    It 'refuses without a session that has every scope' {
+        Mock Connect-NSPGraph { [pscustomobject]@{ TenantId = 'tenant-1'; Scopes = @('Policy.Read.All') } } -ModuleName NSP.M365.ConditionalAccess
+        { Get-NSPConditionalAccessInventory } | Should -Throw '*lacks*'
+        Mock Connect-NSPGraph { $null } -ModuleName NSP.M365.ConditionalAccess
+        { Get-NSPConditionalAccessInventory } | Should -Throw '*No Graph session*'
+    }
+}
+
+Describe 'Register-NSPConditionalAccessAppRegistration' {
+    It 'registers this tool''s app with exactly the module scope list' {
+        Mock Register-NSPGraphAppRegistration { [pscustomobject]@{ Status = 'PlanOnly' } } -ModuleName NSP.M365.ConditionalAccess
+        (Register-NSPConditionalAccessAppRegistration -ConfigRoot $TestDrive).Status | Should -Be 'PlanOnly'
+        Should -Invoke Register-NSPGraphAppRegistration -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter {
+            $AppName -eq 'NSP-M365-ConditionalAccess' -and
+            (@(Compare-Object $DelegatedScopes $script:allScopes).Count -eq 0) -and
+            $RecordDirectory -eq (Join-Path $TestDrive 'Config\Local\AppRegistrations') -and
+            -not $Execute
+        }
+    }
+
+    It 'passes -Execute and -TenantId through' {
+        Mock Register-NSPGraphAppRegistration { } -ModuleName NSP.M365.ConditionalAccess
+        Register-NSPConditionalAccessAppRegistration -ConfigRoot $TestDrive -TenantId 'tenant-1' -Execute
+        Should -Invoke Register-NSPGraphAppRegistration -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Execute -and $TenantId -eq 'tenant-1' }
+    }
+}
+
+Describe 'Connect-NSPConditionalAccessGraph' {
+    BeforeAll {
+        $recordDirectory = Join-Path $TestDrive 'Config\Local\AppRegistrations'
+        New-Item -ItemType Directory -Path $recordDirectory -Force | Out-Null
+        @{ TenantId = 'tenant-1'; TenantDomain = 'fixture.onmicrosoft.com'; ClientId = 'client-1' } |
+            ConvertTo-Json | Set-Content (Join-Path $recordDirectory 'tenant-1.json')
+    }
+
+    It 'signs in as the recorded app, by tenant ID or domain' -ForEach @('tenant-1', 'fixture.onmicrosoft.com') {
+        Mock Connect-NSPGraph { } -ModuleName NSP.M365.ConditionalAccess
+        Connect-NSPConditionalAccessGraph -Tenant $_ -ConfigRoot $TestDrive
+        Should -Invoke Connect-NSPGraph -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter {
+            $ClientId -eq 'client-1' -and $TenantId -eq 'tenant-1' -and $Connect -and
+            (@(Compare-Object $Scopes $script:allScopes).Count -eq 0)
+        }
+    }
+
+    It 'refuses a tenant without a recorded registration' {
+        { Connect-NSPConditionalAccessGraph -Tenant 'other.onmicrosoft.com' -ConfigRoot $TestDrive } | Should -Throw '*No app registration is recorded*'
+    }
+}

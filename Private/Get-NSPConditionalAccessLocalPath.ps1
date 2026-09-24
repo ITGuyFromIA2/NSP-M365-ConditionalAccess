@@ -1,0 +1,19 @@
+function Get-NSPConditionalAccessLocalPath {
+    <#
+    .SYNOPSIS
+        Paths for local, Git-ignored state. All client identifiers live under these.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('AppRegistrations', 'TenantProfiles', 'Inventory')][string]$Kind,
+        [string]$ConfigRoot
+    )
+
+    $root = if ($ConfigRoot) { $ConfigRoot } else { $script:ModuleRoot }
+    switch ($Kind) {
+        'AppRegistrations' { Join-Path $root 'Config\Local\AppRegistrations' }
+        'TenantProfiles' { Join-Path $root 'Config\Local\TenantProfiles' }
+        'Inventory' { Join-Path $root '.nsp-conditionalaccess\inventory' }
+    }
+}

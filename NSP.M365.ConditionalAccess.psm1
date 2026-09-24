@@ -1,4 +1,6 @@
 # One function per file. The manifest's FunctionsToExport is the exported surface.
+$script:ModuleRoot = $PSScriptRoot
+
 foreach ($folder in 'Private', 'Public') {
     $path = Join-Path $PSScriptRoot $folder
     if (-not (Test-Path -LiteralPath $path)) { continue }

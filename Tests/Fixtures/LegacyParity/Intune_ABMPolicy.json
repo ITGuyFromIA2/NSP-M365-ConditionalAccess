@@ -1,0 +1,36 @@
+{
+  "LegacyFile": "Intune_ABMPolicy.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeApplications": [
+          "appid-apple-business-manager"
+        ]
+      },
+      "Users": {
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeGroups": [
+          "id-group-EnableMFA",
+          "id-group-MFACatchAll"
+        ]
+      }
+    },
+    "DisplayName": "Intune - ABM Policy",
+    "GrantControls": {
+      "BuiltInControls": [
+        "mfa"
+      ],
+      "Operator": "OR"
+    },
+    "SessionControls": {
+      "SignInFrequency": {
+        "IsEnabled": true,
+        "Type": "Days",
+        "Value": 30
+      }
+    },
+    "State": "enabled"
+  }
+}

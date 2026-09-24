@@ -1,0 +1,46 @@
+{
+  "LegacyFile": "Intune_Android&iOSBaseReq.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "ExcludeApplications": [
+          "appid-apple-business-manager",
+          "appid-microsoft-intune",
+          "appid-microsoft-intune-enrollment"
+        ],
+        "IncludeApplications": [
+          "All"
+        ]
+      },
+      "Platforms": {
+        "ExcludePlatforms": [
+          "WindowsPhone",
+          "Windows",
+          "macOS"
+        ],
+        "IncludePlatforms": [
+          "Android",
+          "iOS"
+        ]
+      },
+      "Users": {
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeGroups": [
+          "id-group-EnableMFA",
+          "id-group-MFACatchAll"
+        ]
+      }
+    },
+    "DisplayName": "Intune - Android & iOS base req",
+    "GrantControls": {
+      "BuiltInControls": [
+        "mfa",
+        "CompliantApplication"
+      ],
+      "Operator": "OR"
+    },
+    "State": "enabled"
+  }
+}

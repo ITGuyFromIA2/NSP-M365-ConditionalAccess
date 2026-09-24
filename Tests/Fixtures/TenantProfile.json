@@ -1,0 +1,20 @@
+{
+  "SchemaVersion": 1,
+  "TenantId": "00000000-0000-0000-0000-000000000000",
+  "TenantDomain": "fixture.onmicrosoft.com",
+  "HomeCountry": "US",
+  "BreakGlass": {
+    "Ids": [ "id-user-breakglass" ],
+    "Labels": [ "breakglass" ]
+  },
+  "Groups": {
+    "EnableMFA": { "Ids": [ "id-group-EnableMFA" ], "Labels": [ "Group-EnableO365MFA" ] },
+    "RestrictExternal": { "Ids": [ "id-group-RestrictExternal" ], "Labels": [ "Group-RestrictExternalAccess" ] },
+    "MFACatchAll": { "Ids": [ "id-group-MFACatchAll" ], "Labels": [ "Group-MFACatchAll" ] },
+    "ExternalRegistration": { "Ids": [ "id-group-ExternalRegistration" ], "Labels": [ "Group-EnableExternalRegistration" ] }
+  },
+  "NamedLocations": {
+    "Countries": { "US": "id-location-US" },
+    "Named": {}
+  }
+}

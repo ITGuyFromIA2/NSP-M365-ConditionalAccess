@@ -1,0 +1,36 @@
+{
+  "LegacyFile": "BASE_InternalONLYAccessPolicy.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeApplications": [
+          "All"
+        ]
+      },
+      "Locations": {
+        "ExcludeLocations": [
+          "AllTrusted"
+        ],
+        "IncludeLocations": [
+          "All"
+        ]
+      },
+      "Users": {
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeGroups": [
+          "id-group-RestrictExternal"
+        ]
+      }
+    },
+    "DisplayName": "Internal ONLY Access Policy",
+    "GrantControls": {
+      "BuiltInControls": [
+        "Block"
+      ],
+      "Operator": "OR"
+    },
+    "State": "disabled"
+  }
+}

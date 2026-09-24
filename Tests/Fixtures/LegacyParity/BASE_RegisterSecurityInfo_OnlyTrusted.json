@@ -1,0 +1,37 @@
+{
+  "LegacyFile": "BASE_RegisterSecurityInfo_OnlyTrusted.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeUserActions": "urn:user:registersecurityinfo"
+      },
+      "Locations": {
+        "ExcludeLocations": [
+          "AllTrusted"
+        ],
+        "IncludeLocations": [
+          "All"
+        ]
+      },
+      "Users": {
+        "ExcludeGroups": [
+          "id-group-ExternalRegistration"
+        ],
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeUsers": [
+          "All"
+        ]
+      }
+    },
+    "DisplayName": "Register Security Information - ONLY trusted locations",
+    "GrantControls": {
+      "BuiltInControls": [
+        "mfa"
+      ],
+      "Operator": "OR"
+    },
+    "State": "disabled"
+  }
+}

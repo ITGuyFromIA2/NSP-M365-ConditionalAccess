@@ -1,0 +1,36 @@
+{
+  "LegacyFile": "BASE_OnlyAllowAccessFromUSA.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeApplications": [
+          "All"
+        ]
+      },
+      "Locations": {
+        "ExcludeLocations": [
+          "id-location-US"
+        ],
+        "IncludeLocations": [
+          "All"
+        ]
+      },
+      "Users": {
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeUsers": [
+          "All"
+        ]
+      }
+    },
+    "DisplayName": "Only Allow Access from USA",
+    "GrantControls": {
+      "BuiltInControls": [
+        "Block"
+      ],
+      "Operator": "OR"
+    },
+    "State": "disabled"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "LegacyFile": "Intune_DefaultBLOCKEnrollment.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeApplications": [
+          "appid-apple-business-manager",
+          "appid-microsoft-intune-enrollment"
+        ]
+      },
+      "Users": {
+        "ExcludeGroups": [
+          "id-group-EnableMFA",
+          "id-group-MFACatchAll"
+        ],
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeUsers": [
+          "All"
+        ]
+      }
+    },
+    "DisplayName": "Intune - Default BLOCK Enrollment",
+    "GrantControls": {
+      "BuiltInControls": [
+        "Block"
+      ],
+      "Operator": "OR"
+    },
+    "State": "disabled"
+  }
+}

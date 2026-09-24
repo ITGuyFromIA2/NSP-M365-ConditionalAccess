@@ -50,7 +50,11 @@ It is folded in at Phase 7 and shares the tenant profile.
 ### Defaults chosen during implementation (override freely)
 
 - Policy definitions are `.psd1` data files read with `Import-PowerShellDataFile`: safe to load,
-  5.1-compatible, and they keep the hashtable style of the legacy files.
+  5.1-compatible, and they keep the hashtable style of the legacy files. There is no JSON schema:
+  `Get-NSPConditionalAccessDefinitionSchema` (Private) is the single definition of the format,
+  used by both the validator and the resolver. The authoring reference is `docs/PolicyDefinitions.md`.
+- Converted policies keep legacy quirks for parity and document them in `Notes`. They are fixed as
+  separate, reviewed changes (see "Converted-policy follow-ups").
 - Tenant profiles are JSON at `Config/Local/TenantProfiles/<tenantId>.json` (ignored).
 - Local state (inventories, plans, run journals, ownership records) lives under
   `.nsp-conditionalaccess/` (ignored).
@@ -209,9 +213,9 @@ saved-answers screen.
 | # | Phase | Status |
 |---|---|---|
 | 0 | Hygiene: `pre-module` tag, legacy moved to `Legacy/`, `CAExport.xml` and client UPNs removed, `.gitignore` | **Done** |
-| 0.5 | `NSP.M365.Graph` minimal: connect, paging, backend interface (REST + fake), extracted from IntuneApps' `Private/` | Next |
+| 0.5 | `NSP.M365.Graph` minimal: `Connect-NSPGraph` (extracted with its tests), `Invoke-NSPGraphRequest`/`Invoke-NSPGraphCollection`, transports `MgGraphRequest` + `Fake`. Repo `NSP-PoSHToolkits\NSP-Graph`. App-registration bootstrap still to extract. | **Done** |
 | 1 | Module skeleton: manifest, loader, `tools/Test-Repo.ps1`, analyzer settings, Pester module tests, docs | **Done** |
-| 2 | Definitions as data: schema, 11 policies → `.psd1` with standard codes, role table, `Test-NSPConditionalAccessDefinition`. **Before converting, capture the legacy MGGraph2 request bodies against a fixture profile** as golden files for parity. | |
+| 2 | Definitions as data: 11 policies → `Policies/*.psd1` with standard codes; role table; `Get-`/`Test-NSPConditionalAccessDefinition`; offline `Resolve-NSPConditionalAccessPolicy`. Legacy bodies captured (`tools/Export-LegacyParityBodies.ps1`) and **all 11 match** after the documented normalization (`Tests/Parity.Tests.ps1`). | **Done** |
 | 3 | Tenant profile + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection | |
 | 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | |
 | 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | |
@@ -238,6 +242,20 @@ saved-answers screen.
 Planned families: `TRAVEL` (above), `GUEST`, `SVC` (service accounts / workload identities),
 `RISK`; Part3 candidates `SESSION`, `LEGACY` (block legacy authentication). A read-only survey of a
 few client tenants (after Phase 3) should refine the list.
+
+## Converted-policy follow-ups
+
+These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a decision and its own change:
+
+- `NSP-INTUNE-ENROLL-02`: `IncludeUsers All` + `block` blocks Intune and Intune Enrollment for
+  everyone except breakglass. It was disabled in the legacy set. It probably should target only
+  users outside the approved groups, which is what ENROLL-01 already does. Consider retiring it.
+- `NSP-INTUNE-MFA-01`: `IncludeUsers All` makes its two `IncludeGroups` redundant.
+- Mobile platform policies list excluded platforms beside a specific include list, which is redundant.
+- Legacy sign-in frequency types were `Days`/`Hours`. The definitions use Graph's `days`/`hours`.
+  Confirm Graph's casing expectations during the Phase 5 test-tenant check.
+- Legacy bodies omitted `clientAppTypes` on most policies. Confirm Graph accepts that on create in
+  Phase 5, or default it to `all`.
 
 ## Open items
 

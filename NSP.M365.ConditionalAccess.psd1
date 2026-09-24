@@ -7,7 +7,11 @@
     Copyright = '(c) 2026 Network Systems Plus. All rights reserved.'
     Description = 'Conditional Access policy-as-code: declarative policy definitions, tenant profiles, drift-aware planning, and staged, approved execution against Microsoft Graph.'
     PowerShellVersion = '5.1'
-    FunctionsToExport = @()
+    FunctionsToExport = @(
+        'Get-NSPConditionalAccessDefinition'
+        'Resolve-NSPConditionalAccessPolicy'
+        'Test-NSPConditionalAccessDefinition'
+    )
     CmdletsToExport = @()
     VariablesToExport = @()
     AliasesToExport = @()

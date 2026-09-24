@@ -1,0 +1,39 @@
+{
+  "LegacyFile": "BASE_RequireMFA_NonTrustedLocations.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeApplications": [
+          "All"
+        ]
+      },
+      "ClientAppTypes": [
+        "all"
+      ],
+      "Locations": {
+        "ExcludeLocations": [
+          "AllTrusted"
+        ],
+        "IncludeLocations": [
+          "All"
+        ]
+      },
+      "Users": {
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeGroups": [
+          "id-group-EnableMFA"
+        ]
+      }
+    },
+    "DisplayName": "Require MFA from non-trusted locations",
+    "GrantControls": {
+      "BuiltInControls": [
+        "mfa"
+      ],
+      "Operator": "OR"
+    },
+    "State": "disabled"
+  }
+}

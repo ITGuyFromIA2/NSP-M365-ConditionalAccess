@@ -1,0 +1,33 @@
+{
+  "LegacyFile": "Intune_OnlyApprovedEnrollment.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeApplications": [
+          "appid-microsoft-intune-enrollment",
+          "appid-microsoft-intune"
+        ]
+      },
+      "Users": {
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeGroups": [
+          "id-group-EnableMFA",
+          "id-group-MFACatchAll"
+        ],
+        "IncludeUsers": [
+          "All"
+        ]
+      }
+    },
+    "DisplayName": "Intune - Only Approved Enrollment",
+    "GrantControls": {
+      "BuiltInControls": [
+        "Block"
+      ],
+      "Operator": "OR"
+    },
+    "State": "disabled"
+  }
+}

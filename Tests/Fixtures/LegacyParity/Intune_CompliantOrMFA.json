@@ -1,0 +1,48 @@
+{
+  "LegacyFile": "Intune_CompliantOrMFA.ps1",
+  "Body": {
+    "Conditions": {
+      "Applications": {
+        "IncludeApplications": [
+          "appid-microsoft-intune"
+        ]
+      },
+      "Platforms": {
+        "ExcludePlatforms": [
+          "WindowsPhone",
+          "Windows",
+          "macOS"
+        ],
+        "IncludePlatforms": [
+          "Android",
+          "iOS"
+        ]
+      },
+      "Users": {
+        "ExcludeUsers": [
+          "id-user-breakglass"
+        ],
+        "IncludeGroups": [
+          "id-group-EnableMFA",
+          "id-group-MFACatchAll"
+        ]
+      }
+    },
+    "DisplayName": "Intune - Compliant or MFA",
+    "GrantControls": {
+      "BuiltInControls": [
+        "mfa",
+        "CompliantDevice"
+      ],
+      "Operator": "OR"
+    },
+    "SessionControls": {
+      "SignInFrequency": {
+        "IsEnabled": true,
+        "Type": "Hours",
+        "Value": 1
+      }
+    },
+    "State": "disabled"
+  }
+}

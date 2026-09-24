@@ -1,0 +1,7 @@
+{
+  "Applications": {
+    "Apple Business Manager": "appid-apple-business-manager",
+    "Microsoft Intune": "appid-microsoft-intune",
+    "Microsoft Intune Enrollment": "appid-microsoft-intune-enrollment"
+  }
+}

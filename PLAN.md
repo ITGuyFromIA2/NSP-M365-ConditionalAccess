@@ -216,7 +216,7 @@ saved-answers screen.
 | 0.5 | `NSP.M365.Graph` minimal: `Connect-NSPGraph` (extracted with its tests), `Invoke-NSPGraphRequest`/`Invoke-NSPGraphCollection`, transports `MgGraphRequest` + `Fake`. Repo `NSP-PoSHToolkits\NSP-Graph`. App-registration bootstrap still to extract. | **Done** |
 | 1 | Module skeleton: manifest, loader, `tools/Test-Repo.ps1`, analyzer settings, Pester module tests, docs | **Done** |
 | 2 | Definitions as data: 11 policies → `Policies/*.psd1` with standard codes; role table; `Get-`/`Test-NSPConditionalAccessDefinition`; offline `Resolve-NSPConditionalAccessPolicy`. Legacy bodies captured (`tools/Export-LegacyParityBodies.ps1`) and **all 11 match** after the documented normalization (`Tests/Parity.Tests.ps1`). | **Done** |
-| 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **In progress.** Done and offline-tested: `Register-NSPGraphAppRegistration` (NSP.M365.Graph) + `Register-NSPConditionalAccessAppRegistration`, `Connect-NSPConditionalAccessGraph`, read-only `Get-NSPConditionalAccessInventory` (including the role-table check). Next: first dev-tenant run; tenant profile builder; breakglass preflight; sanitizer. |
+| 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **In progress.** Done and offline-tested: `Register-NSPGraphAppRegistration` (NSP.M365.Graph) + `Register-NSPConditionalAccessAppRegistration`, `Connect-NSPConditionalAccessGraph`, read-only `Get-NSPConditionalAccessInventory` (including the role-table check). First dev-tenant run succeeded (see findings below). Next: resolve policy-referenced users in the inventory; tenant profile builder (breakglass from common exclusions, country binding by reference, group slots with sync state); breakglass/lockout preflight; sanitizer. |
 | 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | |
 | 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | |
 | 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | |
@@ -242,6 +242,31 @@ saved-answers screen.
 Planned families: `TRAVEL` (above), `GUEST`, `SVC` (service accounts / workload identities),
 `RISK`; Part3 candidates `SESSION`, `LEGACY` (block legacy authentication). A read-only survey of a
 few client tenants (after Phase 3) should refine the list.
+
+## Findings from the first dev-tenant run (2026-09-24)
+
+Registration, sign-in as the tool's own app (WAM), and the read-only inventory all worked on the
+first live run. All 16 role-table names matched the tenant's role templates. The dev tenant is
+hybrid, so the on-prem group / `_azure` / sync flow can be tested there. Design inputs:
+
+- **Breakglass accounts aren't found by name.** No user matched the `breakglass` prefix. The
+  old-wizard policies exclude the same set of users. The profile builder proposes breakglass from
+  **users excluded across existing policies**, with names resolved, for the operator to confirm. Name
+  search is a secondary hint. The inventory needs to resolve every user ID referenced by any policy.
+- **An enabled block policy with no user exclusions** existed (an old-wizard policy under a renamed
+  display name). The drift/preflight report must flag any enabled block policy that excludes no
+  breakglass account. It's the lockout risk this rewrite exists to prevent.
+- **Duplicate country locations:** five identical US country locations, one referenced. This is the
+  legacy duplicate-creation defect in the wild. The profile builder binds `{Country:<ISO>}` to the
+  referenced one. With several referenced, or none, it asks. The unreferenced ones become cleanup
+  candidates (a separate approved action, later).
+- **Microsoft-managed policies** carry a `templateId`. Any policy with a `templateId` is excluded from
+  adoption and drift matching.
+- **Renamed legacy policies exist**, which is real data for content-based adoption matching (Phase 4).
+- **Missing group slots** (MFACatchAll, ExternalRegistration) in a hybrid tenant: the real case for
+  `CreateGroup` (`_azure`) + `CreateOnPremGroup`.
+- **An app named in a definition can be missing** (Apple Business Manager). The planner must mark those
+  policies `BlockedPrerequisite` with the reason, not fail the whole plan.
 
 ## Converted-policy follow-ups
 

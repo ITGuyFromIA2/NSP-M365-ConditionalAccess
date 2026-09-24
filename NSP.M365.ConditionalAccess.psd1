@@ -1,0 +1,21 @@
+@{
+    RootModule = 'NSP.M365.ConditionalAccess.psm1'
+    ModuleVersion = '0.1.0'
+    GUID = '5ce74f80-baa2-4722-a73d-77c47637fe8c'
+    Author = 'Network Systems Plus'
+    CompanyName = 'Network Systems Plus'
+    Copyright = '(c) 2026 Network Systems Plus. All rights reserved.'
+    Description = 'Conditional Access policy-as-code: declarative policy definitions, tenant profiles, drift-aware planning, and staged, approved execution against Microsoft Graph.'
+    PowerShellVersion = '5.1'
+    FunctionsToExport = @()
+    CmdletsToExport = @()
+    VariablesToExport = @()
+    AliasesToExport = @()
+    PrivateData = @{
+        PSData = @{
+            Tags = @('ConditionalAccess', 'Entra', 'MicrosoftGraph', 'M365', 'NSP')
+            ProjectUri = 'https://github.com/ITGuyFromIA2/NSP-ConditionalAccessWizard'
+            ReleaseNotes = 'Module skeleton. See PLAN.md for the migration roadmap.'
+        }
+    }
+}

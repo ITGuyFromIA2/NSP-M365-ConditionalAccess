@@ -17,3 +17,6 @@ secrets*.psd1
 TestResults*.xml
 coverage*.xml
 /.pester/
+
+# Editor workspace files
+*.code-workspace

@@ -41,9 +41,11 @@ function Invoke-NSPConditionalAccessCoverageJob {
         PlanPath = $null
         RunPath = $null
         Results = @()
+        Mailed = $false
         Path = $null
     }
 
+    $jobState = @{ Connected = $false }
     function Invoke-JobStep {
         if (-not $scheduled -or -not (Get-Value $scheduled 'Enabled')) {
             $report.Status = 'Disabled'
@@ -64,6 +66,7 @@ function Invoke-NSPConditionalAccessCoverageJob {
             }
             Import-NSPM365Graph
             Connect-NSPGraphAppOnly -ClientId $record.ClientId -TenantId $tenantId -CertificateThumbprint $record.CertificateThumbprint | Out-Null
+            $jobState.Connected = $true
             $script:UnattendedCoverage = @{ ClientId = $record.ClientId; TenantId = $tenantId }
         }
 
@@ -113,6 +116,34 @@ function Invoke-NSPConditionalAccessCoverageJob {
         $report.Messages = @($report.Messages)
         $report.Warnings = @($report.Warnings)
         Save-NSPConditionalAccessJson -InputObject ([pscustomobject]$report) -Path $report.Path
+    }
+
+    # E-mail (optional, Coverage.Scheduled.Mail). Problems: Held, Failed, operator action, review, or
+    # warnings. Changes: those, or any user added. Always: every run. A failed send is a warning.
+    $mail = if ($scheduled) { Get-Value $scheduled 'Mail' } else { $null }
+    $from = Get-Value $mail 'From'
+    if ($from -and $report.Status -ne 'Disabled') {
+        $when = Get-Value $mail 'When'
+        if (-not $when) { $when = 'Problems' }
+        $problem = $report.Status -in 'Held', 'Failed', 'OperatorActionRequired', 'CompletedWithReview' -or @($report.Warnings).Count
+        $added = @($report.Results | Where-Object Result -eq 'Succeeded').Count
+        if ($when -eq 'Always' -or $problem -or ($when -eq 'Changes' -and $added)) {
+            try {
+                if (-not $jobState.Connected) {
+                    $recordPath = Join-Path (Get-NSPConditionalAccessLocalPath -Kind CoverageApps -ConfigRoot $ConfigRoot) "$tenantId.json"
+                    if (-not (Test-Path -LiteralPath $recordPath)) { throw 'no coverage app is registered on this host to send it.' }
+                    $record = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+                    Import-NSPM365Graph
+                    Connect-NSPGraphAppOnly -ClientId $record.ClientId -TenantId $tenantId -CertificateThumbprint $record.CertificateThumbprint | Out-Null
+                }
+                $label = if ($content.TenantDomain) { $content.TenantDomain } else { $tenantId }
+                Send-NSPConditionalAccessCoverageMail -Report ([pscustomobject]$report) -From $from -To @(Get-Value $mail 'To') -TenantLabel $label -Confirm:$false
+                $report.Mailed = $true
+            } catch {
+                $report.Warnings = @($report.Warnings) + "The report could not be e-mailed: $_"
+            }
+            Save-NSPConditionalAccessJson -InputObject ([pscustomobject]$report) -Path $report.Path
+        }
     }
     [pscustomobject]$report
 }

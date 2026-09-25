@@ -12,6 +12,7 @@
         'Connect-NSPConditionalAccessGraph'
         'ConvertTo-NSPConditionalAccessSanitizedInventory'
         'Get-NSPConditionalAccessCoverage'
+        'Get-NSPConditionalAccessCoverageMailSetup'
         'Get-NSPConditionalAccessDefinition'
         'Get-NSPConditionalAccessInventory'
         'Get-NSPConditionalAccessPlanSummary'

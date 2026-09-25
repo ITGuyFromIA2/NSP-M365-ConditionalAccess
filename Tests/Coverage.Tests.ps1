@@ -49,6 +49,8 @@ BeforeAll {
                 @{ id = 'u-guest'; userPrincipalName = 'partner_ext#EXT#@contoso.example'; displayName = 'Partner'; onPremisesSyncEnabled = $null; userType = 'Guest'; accountEnabled = $true }
             )
             Writes = [System.Collections.Generic.List[string]]::new()
+            Mail = [System.Collections.Generic.List[object]]::new()
+            FailMail = $false
             FailMembersOf = $null
         }
         $responder = {
@@ -59,6 +61,11 @@ BeforeAll {
                 $state.Writes.Add("add $userId -> $($Matches.g)")
                 if ($state.Groups[$Matches.g].members -contains $userId) { throw 'One or more added object references already exist for the following modified properties: members.' }
                 $state.Groups[$Matches.g].members = @($state.Groups[$Matches.g].members) + $userId
+                return $null
+            }
+            if ($Method -eq 'POST' -and $path -match '^users/(?<from>[^/]+)/sendMail$') {
+                if ($state.FailMail) { throw 'ErrorAccessDenied: Access is denied.' }
+                $state.Mail.Add(@{ From = $Matches.from; Message = $Body.message })
                 return $null
             }
             if ($Method -eq 'DELETE' -and $path -match '^groups/(?<g>[^/]+)/members/(?<u>[^/]+)/\$ref$') {
@@ -363,6 +370,46 @@ Describe 'Scheduled coverage' {
         $report.Messages | Should -Match 'not the coverage app'
         $report.Warnings | Should -Match 'certificate expires'
         $script:directory.Writes.Count | Should -Be 0
+    }
+
+    It 'e-mails the report per MailWhen, and turns a failed send into a warning' {
+        Write-TestCoverageAppRecord
+        Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -Side Cloud -Execute -Confirm:$false | Out-Null
+        Set-NSPConditionalAccessCoverageSetting -TenantProfile $script:profilePath -MailFrom 'alerts@contoso.example' -MailTo 'it@contoso.example' -Confirm:$false | Out-Null
+        $script:directory.Groups['g-mfa'].members = @('u-sync2', 'u-sync1')   # only the cloud-only add is left
+        $report = Invoke-Job
+        $report.Status | Should -Be 'Completed'
+        $report.Mailed | Should -BeFalse -Because 'Problems is the default and this run had none'
+        $script:directory.Mail.Count | Should -Be 0
+
+        Set-NSPConditionalAccessCoverageSetting -TenantProfile $script:profilePath -MailWhen Always -Confirm:$false | Out-Null
+        (Invoke-Job).Mailed | Should -BeTrue
+        $script:directory.Mail[0].From | Should -Be 'alerts@contoso.example'
+        $script:directory.Mail[0].Message.subject | Should -Match 'Conditional Access coverage: NothingToDo'
+
+        $script:directory.FailMail = $true
+        $failed = Invoke-Job
+        $failed.Status | Should -Be 'NothingToDo'
+        $failed.Warnings | Should -Match 'could not be e-mailed'
+        (Get-Content $failed.Path -Raw | ConvertFrom-Json).Warnings | Should -Match 'could not be e-mailed'
+    }
+
+    It 'mails a held run under the default, listing why' {
+        Write-TestCoverageAppRecord
+        Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -MaxAdds 2 -Execute -Confirm:$false | Out-Null
+        Set-NSPConditionalAccessCoverageSetting -TenantProfile $script:profilePath -MailFrom 'alerts@contoso.example' -MailTo 'it@contoso.example', 'boss@contoso.example' -Confirm:$false | Out-Null
+        (Invoke-Job).Status | Should -Be 'Held'
+        $message = $script:directory.Mail[0].Message
+        @($message.toRecipients | ForEach-Object { $_.emailAddress.address }) | Should -Be @('it@contoso.example', 'boss@contoso.example')
+        $message.body.content | Should -Match 'over the rail'
+    }
+
+    It 'prints scoped Exchange commands instead of granting tenant-wide Mail.Send' {
+        Write-TestCoverageAppRecord
+        $setup = Get-NSPConditionalAccessCoverageMailSetup -TenantProfile $script:profilePath -From 'alerts@contoso.example' -ConfigRoot $script:root
+        ($setup.Commands -join ' ') | Should -Match "New-ManagementRoleAssignment -App 'coverage-client' -Role 'Application Mail.Send' -CustomResourceScope"
+        ($setup.Commands -join ' ') | Should -Match "PrimarySmtpAddress -eq 'alerts@contoso.example'"
+        InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessGraphScopes -Purpose Coverage } | Should -Not -Contain 'Mail.Send'
     }
 
     It 'refuses to run anything but coverage items in an unattended session' {

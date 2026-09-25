@@ -19,7 +19,11 @@ function Set-NSPConditionalAccessCoverageSetting {
         [ValidateRange(1, 100)][int]$MaxAddsPercent,
         # The scheduled job's switch. $false stops the next run; the task can stay registered.
         [bool]$ScheduledEnabled,
-        [ValidateRange(1, 1000)][int]$ScheduledMaxAdds
+        [ValidateRange(1, 1000)][int]$ScheduledMaxAdds,
+        # Scheduled-run e-mail (see Get-NSPConditionalAccessCoverageMailSetup). An empty -MailFrom turns it off.
+        [AllowEmptyString()][string]$MailFrom,
+        [string[]]$MailTo,
+        [ValidateSet('Problems', 'Changes', 'Always')][string]$MailWhen
     )
 
     $content = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json
@@ -44,6 +48,15 @@ function Set-NSPConditionalAccessCoverageSetting {
             if ($ScheduledMaxAdds -gt $coverage.MaxAdds) { throw "The scheduled cap ($ScheduledMaxAdds) cannot exceed MaxAdds ($($coverage.MaxAdds))." }
             $coverage.Scheduled | Add-Member -NotePropertyName MaxAdds -NotePropertyValue $ScheduledMaxAdds -Force
         }
+    }
+    if (@('MailFrom', 'MailTo', 'MailWhen' | Where-Object { $PSBoundParameters.ContainsKey($_) }).Count) {
+        if (-not $coverage.Scheduled) { throw 'Scheduled coverage is not installed for this tenant. Use Install-NSPConditionalAccessCoverageTask first.' }
+        $mail = if ($coverage.Scheduled.PSObject.Properties['Mail'] -and $coverage.Scheduled.Mail) { $coverage.Scheduled.Mail } else { [pscustomobject]@{ From = $null; To = @(); When = 'Problems' } }
+        if ($PSBoundParameters.ContainsKey('MailFrom')) { $mail | Add-Member -NotePropertyName From -NotePropertyValue $(if ($MailFrom) { $MailFrom } else { $null }) -Force }
+        if ($PSBoundParameters.ContainsKey('MailTo')) { $mail | Add-Member -NotePropertyName To -NotePropertyValue @($MailTo) -Force }
+        if ($PSBoundParameters.ContainsKey('MailWhen')) { $mail | Add-Member -NotePropertyName When -NotePropertyValue $MailWhen -Force }
+        if ($mail.From -and -not @($mail.To).Count) { throw 'Set -MailTo too: the report needs at least one recipient.' }
+        $coverage.Scheduled | Add-Member -NotePropertyName Mail -NotePropertyValue $mail -Force
     }
     $content | Add-Member -NotePropertyName Coverage -NotePropertyValue ([pscustomobject]$coverage) -Force
     if ($PSCmdlet.ShouldProcess($TenantProfile, 'Update coverage settings')) {

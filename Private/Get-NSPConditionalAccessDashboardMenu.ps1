@@ -241,6 +241,23 @@ function Get-NSPConditionalAccessDashboardMenu {
                         }
                     }
                 }
+                @{ Id = 'MailSetup'; Label = 'E-mail scheduled reports (scoped Exchange setup, then recipients)'; Action = {
+                        param($s)
+                        Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                        $from = Read-NSPConditionalAccessText -Prompt 'Sender mailbox (blank to turn e-mail off)'
+                        if (-not $from) { Set-NSPConditionalAccessCoverageSetting -TenantProfile $s.State.ProfilePath -MailFrom '' -Confirm:$false | Out-Null; Write-NSPConsoleLine 'Report e-mail is off.' -Role Muted; return }
+                        $setup = Get-NSPConditionalAccessCoverageMailSetup -TenantProfile $s.State.Profile -From $from -ConfigRoot $s.ConfigRoot
+                        Write-NSPConsoleLine 'An Exchange administrator runs these once (the app can then send only as this mailbox):' -Role Heading
+                        foreach ($command in $setup.Commands) { Write-NSPConsoleLine "  $command" }
+                        $to = @((Read-NSPConditionalAccessText -Prompt 'Recipients, comma separated') -split '[,;\s]+' | Where-Object { $_ })
+                        $when = Read-NSPChoice -Prompt 'Send when' -Choices @(
+                            [pscustomobject]@{ Label = 'Problems only (held, failed, operator action, warnings)'; Value = 'Problems' }
+                            [pscustomobject]@{ Label = 'Problems and any users added'; Value = 'Changes' }
+                            [pscustomobject]@{ Label = 'Every run'; Value = 'Always' }
+                        )
+                        if ($to.Count -and $when) { Set-NSPConditionalAccessCoverageSetting -TenantProfile $s.State.ProfilePath -MailFrom $from -MailTo $to -MailWhen $when -Confirm:$false | Out-Null }
+                    }
+                }
                 @{ Id = 'ToggleScheduled'; Label = 'Switch scheduled coverage on or off'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile

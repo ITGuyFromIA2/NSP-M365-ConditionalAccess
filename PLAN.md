@@ -286,6 +286,13 @@ hybrid, so the on-prem group / `_azure` / sync flow can be tested there. Design 
   unrolled them: `@('All')` went out as `"All"` and `@()` as `null`. The run stopped at that stage, so
   nothing was written. The in-memory fake accepted both shapes, which is why the tests missed it. Now
   the fake keeps each body as serialized JSON, and a test requires every list field to be a JSON array.
+- **Graph reads lag behind writes.** After the fix, all three items applied, but both PATCHes came
+  back `NeedsReview`. The read-back right after each PATCH returned the old policy: old name, old
+  exclusions. A re-inventory minutes later showed all three `NoChange` and no `LockoutRisk`. Now
+  `ConfirmApplied` re-reads with growing waits (2, 4, 8, 15, 30 s) before concluding. If the policy
+  still reads exactly as before, it says so instead of reporting a content difference. The stale
+  hashes recorded in the dev tenant's ownership file were corrected by hand from the verified
+  inventory.
 - An extra sign-in prompt appeared at the first inventory after `Connect-NSPConditionalAccessGraph`.
   The inventory path never calls `Connect-MgGraph`, so the prompt came from the SDK's own token
   acquisition. If it keeps happening, note it here.

@@ -16,6 +16,9 @@ function Get-FakeConditionalAccessTenant {
         Bodies = [System.Collections.Generic.List[string]]::new()
         FailNext = $null
         AfterWrite = $null
+        # Propagation lag: after a PATCH, this many reads of that object still return the old version.
+        StaleReads = 0
+        PreImages = @{}
     }
     foreach ($p in @($Inventory.Policies)) { $h = & $toStore $p; $state.Policies[$h.id] = $h }
     foreach ($g in @($Inventory.Groups)) { $h = & $toStore $g; $state.Groups[$h.id] = $h }
@@ -49,6 +52,10 @@ function Get-FakeConditionalAccessTenant {
             'GET' {
                 if ($id) {
                     if (-not $store.Contains($id)) { throw "Request_ResourceNotFound: $collection/$id" }
+                    if ($state.StaleReads -gt 0 -and $state.PreImages.Contains($id)) {
+                        $state.StaleReads--
+                        return (& $toStore $state.PreImages[$id])
+                    }
                     return (& $toStore $store[$id])
                 }
                 $items = @($store.Values)
@@ -66,6 +73,7 @@ function Get-FakeConditionalAccessTenant {
             'PATCH' {
                 if (-not $store.Contains($id)) { throw "Request_ResourceNotFound: $collection/$id" }
                 $patch = & $toStore $Body
+                if ($state.StaleReads -gt 0) { $state.PreImages[$id] = & $toStore $store[$id] }
                 foreach ($key in @($patch.Keys)) {
                     if ($null -eq $patch[$key]) { $store[$id].Remove($key) } else { $store[$id][$key] = $patch[$key] }
                 }

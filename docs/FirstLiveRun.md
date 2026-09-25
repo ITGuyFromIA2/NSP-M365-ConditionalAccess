@@ -50,7 +50,9 @@ exclude the breakglass account. `NSP-ADMIN-MFA-01` shows **Report-only**.
 - Any failed stage: the run stops and names the item and stage. Its message is in
   `Get-NSPConditionalAccessRunSummary -Run $run.Path`. Rerunning resumes there.
 - Any `NeedsReview` item: Graph stored something other than planned. The `Notes` column lists the
-  fields. This is where Graph's behavior surfaces (value casing, defaults, fields it drops).
+  fields. This is where Graph's behavior surfaces (value casing, defaults, fields it drops). If the
+  note says the policy "still reads exactly as before the update", re-run step 5. The change was
+  probably just slow to propagate.
 - The parity rows from step 2, if any.
 
 ## Undo

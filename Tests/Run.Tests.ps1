@@ -4,7 +4,8 @@
 BeforeAll {
     $repoRoot = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $repoRoot 'NSP.M365.ConditionalAccess.psd1') -Force -ErrorAction Stop
-    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph }
+    # Read-back re-reads without waiting: three retries, zero seconds each.
+    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph; $script:ConfirmAppliedDelaySeconds = @(0, 0, 0) }
     . (Join-Path $PSScriptRoot 'Support\Get-FakeConditionalAccessTenant.ps1')
     $script:fixtures = Join-Path $PSScriptRoot 'Fixtures\DevTenant'
     $script:tenantId = (Get-Content (Join-Path $script:fixtures 'Inventory.json') -Raw | ConvertFrom-Json).TenantId
@@ -42,6 +43,7 @@ BeforeAll {
 
 AfterAll {
     Set-NSPGraphTransport -Name MgGraphRequest
+    InModuleScope NSP.M365.ConditionalAccess { $script:ConfirmAppliedDelaySeconds = $null }
 }
 
 Describe 'New-NSPConditionalAccessDeploymentRun' {
@@ -204,6 +206,24 @@ Describe 'Invoke-NSPConditionalAccessDeploymentRun' {
         (Get-Journal $s).Status | Should -Be 'CompletedWithReview'
         $ownership = Get-Content (Join-Path $s.Root ".nsp-conditionalaccess\ownership\$($script:tenantId).json") -Raw | ConvertFrom-Json
         $ownership.Policies.'NSP-BASE-GEO-01'.AppliedHash | Should -Not -Be (Get-PlanItem $s.Plan 'NSP-BASE-GEO-01').DesiredHash
+    }
+
+    It 'waits out propagation lag instead of recording the pre-update policy' {
+        $s = Get-Scenario 'lag' -Approve 'NSP-BASE-GEO-01'
+        $s.Fake.StaleReads = 2
+        $summary = @(Invoke-Scenario $s)
+        $summary[0].Result | Should -Be 'Succeeded'
+        (@((Get-Journal $s).Items)[0].Stages | Where-Object Name -eq 'ConfirmApplied').Message | Should -Match 'after 2 re-read'
+        $ownership = Get-Content (Join-Path $s.Root ".nsp-conditionalaccess\ownership\$($script:tenantId).json") -Raw | ConvertFrom-Json
+        $ownership.Policies.'NSP-BASE-GEO-01'.AppliedHash | Should -Be (Get-PlanItem $s.Plan 'NSP-BASE-GEO-01').DesiredHash
+    }
+
+    It 'says so when the policy still reads exactly as before the update' {
+        $s = Get-Scenario 'never-visible' -Approve 'NSP-BASE-GEO-01'
+        $s.Fake.StaleReads = 99
+        $summary = @(Invoke-Scenario $s)
+        $summary[0].Result | Should -Be 'NeedsReview'
+        $summary[0].Notes | Should -Match 'still reads exactly as before'
     }
 
     It 'refuses a session for another tenant before touching anything' {

@@ -131,6 +131,7 @@ function Invoke-NSPConditionalAccessRunStage {
                 $live = Get-LivePolicy $Item.LiveObjectId
                 if (-not $live) { throw "Policy $($Item.LiveObjectId) no longer exists. Re-plan." }
                 $hash = Get-PolicyHash $live
+                Add-ItemValue LiveDisplayName (Get-Value $live 'displayName')
                 if ($hash -eq $Item.LiveHash) { return 'Live policy is unchanged since the plan.' }
                 if ($hash -eq $Item.DesiredHash -and (Get-Value $live 'displayName') -ceq $desiredName) {
                     Add-ItemValue AlreadyApplied $true
@@ -185,10 +186,21 @@ function Invoke-NSPConditionalAccessRunStage {
             return "Updated $($Item.LiveObjectId) and named it '$desiredName'. State unchanged."
         }
         'ConfirmApplied' {
-            $live = Get-LivePolicy $Item.ObjectId
+            # Conditional Access writes take seconds to become visible: a GET right after a PATCH can
+            # still return the old policy. Re-read with growing waits before drawing any conclusion.
+            $delays = @(2, 4, 8, 15, 30)
+            if ($null -ne $script:ConfirmAppliedDelaySeconds) { $delays = @($script:ConfirmAppliedDelaySeconds) }
+            $attempt = 0
+            while ($true) {
+                $live = Get-LivePolicy $Item.ObjectId
+                $canonical = if ($live) { ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $live } else { $null }
+                $hash = if ($live) { Get-NSPConditionalAccessPolicyHash -Canonical $canonical } else { $null }
+                $settled = $live -and $hash -eq $Item.DesiredHash -and (Get-Value $live 'displayName') -ceq $desiredName
+                if ($settled -or $attempt -ge $delays.Count) { break }
+                Start-Sleep -Seconds $delays[$attempt]
+                $attempt++
+            }
             if (-not $live) { throw "Policy $($Item.ObjectId) could not be read back." }
-            $canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $live
-            $hash = Get-NSPConditionalAccessPolicyHash -Canonical $canonical
             Add-ItemValue AppliedHash $hash
             $notes = [System.Collections.Generic.List[string]]::new()
             if ($hash -ne $Item.DesiredHash) {
@@ -200,12 +212,16 @@ function Invoke-NSPConditionalAccessRunStage {
             if ($Item.Action -eq 'Create' -and (Get-Value $live 'state') -ne (Get-Value $Item.DesiredBody 'state')) {
                 $notes.Add("State is $(Get-Value $live 'state'), expected $(Get-Value $Item.DesiredBody 'state').")
             }
+            $waited = if ($attempt) { " after $attempt re-read(s)" } else { '' }
             if ($notes.Count) {
+                if ($Item.Action -ne 'Create' -and $hash -eq $Item.LiveHash -and $Item.PSObject.Properties['LiveDisplayName'] -and (Get-Value $live 'displayName') -ceq $Item.LiveDisplayName) {
+                    $notes.Insert(0, 'The policy still reads exactly as before the update: the change may not have propagated yet, or was not applied. Re-inventory and re-plan to check.')
+                }
                 Add-ItemValue Result 'NeedsReview'
                 Add-ItemValue Notes @(@($Item.Notes) + $notes)
-                return "Applied, with differences to review: $($notes -join ' ')"
+                return "Applied, with differences to review$($waited): $($notes -join ' ')"
             }
-            return 'Read back: matches the definition.'
+            return "Read back$($waited): matches the definition."
         }
         'RecordOwnership' {
             Write-NSPConditionalAccessOwnership -TenantId $Run.TenantId -DefinitionId $Item.DefinitionId -ObjectId $Item.ObjectId `

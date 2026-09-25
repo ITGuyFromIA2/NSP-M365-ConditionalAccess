@@ -27,5 +27,8 @@
   and `Test-NSPConditionalAccessBackendParity`. First live-run checklist in `docs/FirstLiveRun.md`.
 - Fix: executor write bodies sent one-item lists as bare strings and empty lists as null, which
   Graph rejects (error 1007). Found by the first live run; now covered by a wire-shape test.
+- Fix: the read-back after a write retries for up to about a minute, because Graph can return the
+  pre-update policy for a few seconds. Before, the run reported `NeedsReview` and recorded the
+  stale hash.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

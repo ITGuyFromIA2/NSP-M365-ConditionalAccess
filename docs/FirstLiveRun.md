@@ -1,31 +1,32 @@
-# First live run (dev tenant)
+# First write in a tenant
 
-The first run that writes to a tenant. Keep it small: fix the two lockout-risk policies and create
-one report-only policy. Everything else stays unapproved.
+The checklist for the first run that writes to a tenant: the dev tenant first, then each client
+tenant. Keep it small: clear the lockout risks and create one report-only policy. Leave everything
+else unapproved until this has been verified.
 
 | Item | Why it's in the first run | Risk |
 |---|---|---|
-| `NSP-BASE-GEO-01` (adopt "Only Allow Access from USA") | Clears a LockoutRisk; exercises adopt + rename + PATCH | Low. The only change adds exclusions (breakglass, service accounts), so it can only allow more sign-ins, never fewer. The state stays enabled. |
-| `NSP-BASE-BLOCK-01` (adopt the renamed internal-only policy) | Clears the other LockoutRisk; the policy was matched by content | Low, for the same reason |
-| `NSP-ADMIN-MFA-01` (create) | Exercises the create path | None. It is created in report-only and enforces nothing. |
+| The block policies the preflight flags as `LockoutRisk` (in the dev tenant: `NSP-BASE-GEO-01` and `NSP-BASE-BLOCK-01`, both adopted) | Clears the lockout risk; exercises adopt, rename, and PATCH | Low, when the only difference is added exclusions (breakglass, service accounts): that can only allow more sign-ins. Check `Differences` before approving. The state stays as it is. |
+| `NSP-ADMIN-MFA-01` (create) | Exercises the create path | None. Created in report-only, it enforces nothing. |
 
-Leave `NSP-BASE-MFA-01` unapproved for now. Adopting it would remove a portal-added 30-day sign-in
-frequency and one included group, and that deserves its own decision.
+Leave adoptions that *remove* something (in the dev tenant: `NSP-BASE-MFA-01`, which would drop a
+portal-added 30-day sign-in frequency and an included group) for a separate, deliberate decision.
 
 ## Steps
 
 ```powershell
-Import-Module .\NSP.M365.ConditionalAccess.psd1 -Force
-Connect-NSPConditionalAccessGraph -Tenant '<dev tenant domain>'
+Import-Module .\NSP.M365.ConditionalAccess.psd1 -Force      # -Force: a session open since before an update keeps old code
+Connect-NSPConditionalAccessGraph -Tenant '<tenant domain>'
 
 # 1. Fresh snapshot: the plan must reflect the tenant as it is now.
 $inv = Get-NSPConditionalAccessInventory -Save
-$profilePath = (Get-ChildItem .\Config\Local\TenantProfiles\*.json).FullName
+$profilePath = '.\Config\Local\TenantProfiles\<tenant id>.json'
+Test-NSPConditionalAccessTenant -Inventory $inv -TenantProfile $profilePath | Where-Object Severity -ne 'Info'
 
 # 2. Read-only check that the REST and cmdlet paths see the same policies. Expect no rows.
 Test-NSPConditionalAccessBackendParity | Where-Object { -not $_.Match }
 
-# 3. Plan, review, approve the three items.
+# 3. Plan, review, approve only the first-run items.
 $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $inv -TenantProfile $profilePath -Save
 Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
 Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-BASE-GEO-01', 'NSP-BASE-BLOCK-01', 'NSP-ADMIN-MFA-01' -Decision Approve
@@ -35,36 +36,46 @@ $run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path
 Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path
 Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute | Format-Table -Wrap
 
-# 5. Verify: re-inventory, re-plan (the three should be NoChange), preflight (no LockoutRisk).
+# 5. Verify: re-inventory, re-plan (the approved items should be NoChange), preflight (no LockoutRisk).
 $inv2 = Get-NSPConditionalAccessInventory -Save
 $plan2 = New-NSPConditionalAccessDeploymentPlan -Inventory $inv2 -TenantProfile $profilePath
 Get-NSPConditionalAccessPlanSummary -Plan $plan2 | Where-Object ItemId -in 'NSP-BASE-GEO-01', 'NSP-BASE-BLOCK-01', 'NSP-ADMIN-MFA-01'
 Test-NSPConditionalAccessTenant -Inventory $inv2 -TenantProfile $profilePath | Where-Object Severity -ne 'Info'
 ```
 
-Also check the portal: the two adopted policies carry their `NSP-...` names, are still **On**, and
-exclude the breakglass account. `NSP-ADMIN-MFA-01` shows **Report-only**.
+Also check the portal: adopted policies carry their `NSP-...` names, keep their state, and exclude
+the breakglass account. `NSP-ADMIN-MFA-01` shows **Report-only**.
 
-## What to report back
+## What to look at afterwards
 
-- Any failed stage: the run stops and names the item and stage. Its message is in
-  `Get-NSPConditionalAccessRunSummary -Run $run.Path`. Rerunning resumes there.
-- Any `NeedsReview` item: Graph stored something other than planned. The `Notes` column lists the
-  fields. This is where Graph's behavior surfaces (value casing, defaults, fields it drops). If the
-  note says the policy "still reads exactly as before the update", re-run step 5. The change was
-  probably just slow to propagate.
+- **A failed stage:** the run stops and names the item and stage; the message is in
+  `Get-NSPConditionalAccessRunSummary -Run $run.Path`. Fix the cause and re-run step 4 to resume.
+- **`NeedsReview`:** Graph stored something other than planned; the `Notes` column lists the fields.
+  If it says the policy "still reads exactly as before the update", the change was slow to
+  propagate: re-run step 5 before anything else.
 - The parity rows from step 2, if any.
 
 ## Undo
 
-The step-1 snapshot holds each policy exactly as it was before the run. The two adopted policies
-only gained exclusions and new names; revert them in the portal if needed. Delete
-`NSP-ADMIN-MFA-01` in the portal. An undo command is not built yet.
+```powershell
+$undo = New-NSPConditionalAccessUndoPlan -Run $run.Path -Save
+Get-NSPConditionalAccessPlanSummary -Plan $undo.Path | Format-Table ItemId, Action, Notes -Wrap
+Set-NSPConditionalAccessPlanDecision -Plan $undo.Path -ItemId 'undo:*' -Decision Approve
+Invoke-NSPConditionalAccessDeploymentRun -Run (New-NSPConditionalAccessDeploymentRun -Plan $undo.Path).Path -Execute
+```
 
-## Still open after this run
+This restores the adopted policies' earlier content and names, and deletes the created policy. It
+refuses any policy changed after the run. Runs journaled before 2026-09-25 lack the earlier content;
+for those, the step-1 snapshot has each policy as it was.
 
-- Lowercase `days`/`hours`: no policy in this run writes a sign-in frequency (NSP-INTUNE-MFA-02 and
-  NSP-INTUNE-COMPLY-02 do, but they wait on prerequisites).
-- Removing a session control with `sessionControls: null` in a PATCH: exercised when
-  NSP-BASE-MFA-01's adoption is approved.
-- Creating a policy without `clientAppTypes` is moot: the executor always sends it explicitly.
+## Dev tenant result (2026-09-25)
+
+- The first attempt failed safely at the create: error 1007, from list fields serialized as bare
+  strings. It was fixed and resumed, and the run completed.
+- Both adoptions came back `NeedsReview` because of propagation lag; a re-inventory showed all three
+  `NoChange` and no `LockoutRisk`. The read-back now retries.
+- `NSP-BASE-MFA-01` was then adopted in a separate run (from a session with the old code loaded).
+  A re-inventory to confirm the session control was removed is still to do.
+
+What remains to prove in a live tenant is listed in [PLAN.md](../PLAN.md) "Live validation", with
+the commands in [Operations.md](Operations.md).

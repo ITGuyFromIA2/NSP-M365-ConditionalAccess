@@ -35,7 +35,7 @@ Omit anything you don't use. Every value is either a **reference**, resolved per
 |---|---|---|
 | `Users.IncludeUsers` | `{BreakGlass}` | `All`, `None`, `GuestsOrExternalUsers` |
 | `Users.ExcludeUsers` | `{BreakGlass}`, `{ServiceAccounts}` | `GuestsOrExternalUsers` |
-| `Users.Include/ExcludeGroups` | `{Group:<Slot>}` | — |
+| `Users.Include/ExcludeGroups` | `{Group:<Slot>}`, `{TravelGroup:<Key>}`, `{TravelGroups:Active\|Enforced}` | — |
 | `Users.Include/ExcludeRoles` | `{Role:<Name>}` (see `Get-NSPConditionalAccessRoleTable`) | — |
 | `Applications.Include/Exclude` | `{App:<Service principal display name>}` | `All`, `None`, `Office365`, `MicrosoftAdminPortals` |
 | `Applications.UserActions` | — | `urn:user:registersecurityinfo`, `urn:user:registerdevice` |
@@ -55,4 +55,32 @@ reviewed and empty (`Ids: []`), but a profile that lacks it entirely has not bee
 stops resolution. Every shipped definition excludes both.
 
 A reference that cannot be resolved for a tenant stops resolution with an error. It is never
-dropped.
+dropped. The one deliberate exception is `{TravelGroups:...}`: it may resolve to nothing (a tenant
+with no travel yet), in which case the field is left out. It must still have been computed by the
+planner, or resolution throws.
+
+## Travel references
+
+Travel policies are not files. The planner generates them from the tenant profile's travel entries
+(`Add-NSPConditionalAccessTravel`):
+- `NSP-TRAVEL-<ISO>-01` for a country entry;
+- `NSP-TRAVEL-TRIP-NN` for a trip;
+- `NSP-TRAVEL-SESSION-01`, shared by all travelers.
+
+Two references tie them in, and shipped definitions may use them:
+
+- `{TravelGroup:<Key>}`: one entry's groups (the synced group plus its `_azure` companion).
+- `{TravelGroups:Active}`: the groups of every current entry (the session policy uses this).
+- `{TravelGroups:Enforced}`: only groups whose travel policy is owned and **On**.
+  `NSP-BASE-GEO-01` excludes these, so a traveler's group joins the exclusion only once their travel
+  policy is enforcing, and leaves it before that policy is deleted.
+
+## Changing a definition
+
+- Bump `Version` for any change in behavior. The ownership record notes the version it applied.
+- The next plan shows owned policies as `UpdateInPlace`, with the field differences to review.
+- Changing a live policy's content resets its soak time for promotion.
+- Keep `DefaultState = 'reportOnly'`. Enforcement is a separate promotion plan.
+- Parity with the legacy bodies is tested (`Tests\Parity.Tests.ps1`). An intentional change to a
+  converted policy needs its legacy golden file and the map in `Tests\Fixtures\LegacyParity`
+  reviewed, not just updated to pass.

@@ -24,9 +24,10 @@ callable without prompts. Group lifecycle belongs to the manager's targeting dom
 group creation here is a **documented interim placement** (like IntuneApps' cookie-cutter
 filters) and moves when the manager's MVP absorbs group management.
 
-**Relationship to NSP-ConditionalAccessChecks:** that repo is the monitor side of B7 (group
-coverage and membership checks via a scheduled task). It uses the same group slots plus `Exempt`.
-It is folded in at Phase 7 and shares the tenant profile.
+**Relationship to NSP-ConditionalAccessChecks:** that repo was the monitor side of B7 (group
+coverage checks via a scheduled task). It was folded in during Phase 7 as the coverage commands and
+the scheduled coverage job, which share the tenant profile (see "Coverage rules"). The old repo
+retires with Phase 8.
 
 ## Settled decisions (2026-09-24)
 
@@ -106,10 +107,11 @@ Safety defects the new design must close (from the legacy review):
 }
 ```
 
-Symbolic references: `{BreakGlass}`, `{Group:<Slot>}`, `{Role:<Name>}`, `{Location:<Name>}`,
-`{App:<DisplayName>}`, plus country codes for geo conditions. Graph keywords (`All`,
-`AllTrusted`, `GuestsOrExternalUsers`) pass through. Templates (TravelMFA) add parameters such
-as `{Country}` and `{TripName}` and are expanded once per profile entry.
+Symbolic references: `{BreakGlass}`, `{ServiceAccounts}`, `{Group:<Slot>}`, `{Role:<Name>}`,
+`{Location:<Name>}`, `{App:<DisplayName>}`, `{Country:<ISO>|Home}`, and for travel
+`{TravelGroup:<Key>}` and `{TravelGroups:Active|Enforced}`. Graph keywords (`All`, `AllTrusted`,
+`GuestsOrExternalUsers`) pass through. Travel policies are not files: the planner generates them
+from the profile's travel entries (see TravelMFA). The authoring reference is `docs/PolicyDefinitions.md`.
 
 ### Tenant profile
 
@@ -123,16 +125,18 @@ ambiguity stops.
 
 ### Pipeline
 
-1. `Get-NSPConditionalAccessInventory` — read-only snapshot of policies, named locations,
-   referenced groups/users/service principals, and org sync state.
-2. `Resolve-NSPConditionalAccessPolicy` — definition + profile → Graph request body. Offline and
+1. `Get-NSPConditionalAccessInventory`: a read-only snapshot of policies, named locations, security
+   groups, referenced users, sync accounts, and org sync state.
+2. `Test-NSPConditionalAccessDefinition` (format lint) and `Test-NSPConditionalAccessTenant`
+   (offline preflight: lockout risk, breakglass, service accounts, stale exclusions, orphans).
+3. `Resolve-NSPConditionalAccessPolicy`: definition + profile → Graph request body. Offline and
    pure. **Any unresolved reference throws.**
-3. `Test-NSPConditionalAccessPolicy` — lint: breakglass excluded when required; Block + All
-   users requires an exclusion; user actions and applications are mutually exclusive; no user
-   in more than one travel group.
-4. `New-NSPConditionalAccessDeploymentPlan` — one action per policy and per prerequisite.
-5. Approve/skip decisions → run journal → `Invoke-NSPConditionalAccessRunStage -Execute`,
-   one item at a time, each transition written to disk.
+4. A plan, all offline: `New-NSPConditionalAccessDeploymentPlan` (policies, prerequisites, travel,
+   bindings, cleanup), `-PromotionPlan` (state), `-CoveragePlan` (CatchAll adds), `-UndoPlan` (a run
+   reversed). One reviewable item each.
+5. Decisions (`Set-NSPConditionalAccessPlanDecision`) → run journal
+   (`New-NSPConditionalAccessDeploymentRun`) → `Invoke-NSPConditionalAccessDeploymentRun -Execute`,
+   one item and stage at a time, each transition written to disk.
 
 ### Plan actions
 
@@ -145,18 +149,24 @@ ambiguity stops.
 | No record, a near match by field-by-field comparison | `AdoptOrReview` with a per-field diff; the operator chooses adopt+update / leave / ignore |
 | No record, several equal candidates | `Conflict`: stop |
 | No record, no candidate | `Create` in report-only; the returned `id` is recorded immediately |
-| Operator requests enforcement | `PromoteState`: its own approved plan |
-| Prerequisites | `CreateNamedLocation`, `CreateGroup` (cloud), `CreateOnPremGroup` (the tech runs a generated `New-ADGroup` script, then the tool waits for sync, rediscovers, and binds the ID) |
+| Operator requests enforcement | `PromoteState` in a promotion plan (`PromotionBlocked` when a gate fails) |
+| Prerequisites | `CreateNamedLocation`, `CreateGroup` (cloud), `CreateOnPremGroup` (the tech runs a generated `New-ADGroup` script) |
+| A synced group with the slot's (or travel entry's) expected name has appeared | `BindSyncedGroup` |
+| An unreferenced duplicate of a bound country location | `DeleteNamedLocation` (optional cleanup) |
+| A travel entry expired or was retired | `Retire` once nothing excludes its group, else `RetirePending` |
+| Uncovered users (coverage plan) | `AddCloudMember`, `AddOnPremMember`, or `CoverageHeld` |
+| Undo of a run (undo plan) | `UndoCreatePolicy`, `UndoAdopt`, `UndoUpdate`, `PromoteState`, `UndoCreateGroup`, `UndoCreateNamedLocation`, `UndoBind`, `UndoDeleteNamedLocation`, `UndoAddMember`, `UndoAddOnPremMember`, or `NotUndoable` |
 
 The normalized hash covers the resolved body and ignores `id`, `displayName`, `state`, timestamps, and
 `templateId`, so a disabled copy of a policy still matches. It is never adopted automatically.
 
 **Hybrid group flow:** in a synced tenant, a missing slot gets the `_azure` companion created in
-the cloud first (so policies can ship), plus a `CreateOnPremGroup` step. After sync, the synced
-group's ID joins the slot and the affected policies get an `UpdateInPlace`. Do not expect a
-cloud-created security group to merge with a later on-prem group of the same name: Entra
-Connect's soft match does not cover non-mail security groups (verify in a test tenant). The
-result would be a duplicate-name pair.
+the cloud first (so policies can ship), plus a `CreateOnPremGroup` step. Once the on-premises group
+has synced, the next plan proposes `BindSyncedGroup`, and after that the affected policies get an
+`UpdateInPlace`. If the synced group already exists when a slot is empty, the plan binds it instead
+of creating anything. Do not expect a cloud-created security group to merge with a later on-prem
+group of the same name: Entra Connect's soft match does not cover non-mail security groups (verify
+in a test tenant). The result would be a duplicate-name pair.
 
 ### TravelMFA
 
@@ -173,8 +183,9 @@ Conditional Access cannot express "block unless in group X *and* in country Y" i
   exclusions. Retire: the group leaves BASE-GEO's exclusions before the travel policy is deleted.
   Either wrong order leaves a window with no country restriction. The planner enforces this.
 - **One travel group per user at a time.** Travel policies are separate *blocks* and stack: a user in
-  `Travel-FR` and in a DE+JP trip is blocked in all three countries. Preflight and the monitor flag
-  overlapping membership. Combine the countries into one trip instead.
+  `Travel-FR` and in a DE+JP trip is blocked in all three countries. `Test-NSPConditionalAccessTravelOverlap`
+  (dashboard: Travel) and the scheduled coverage job flag overlapping membership. Combine the
+  countries into one trip instead.
 - Trips carry an end date. Conditional Access has no expiry, so the plan proposes retirement after the end date;
   nothing is retired automatically. This also matters because a tenant can have at most 195 policies.
 
@@ -196,23 +207,24 @@ Conditional Access cannot express "block unless in group X *and* in country Y" i
   Groups are left for the operator. NSP-TRAVEL-SESSION-01 retires once no entry is active.
 - Owned policies are never matching candidates for another definition, so a new trip cannot adopt
   an expiring trip's policy.
-- Not built yet: the overlapping-membership check (one travel group per user). It needs group
-  membership reads and belongs with coverage.
+- Overlap: `Test-NSPConditionalAccessTravelOverlap` reads each active entry's transitive members and
+  reports users in two or more entries. An unreadable group throws rather than report clean.
 
 ### Graph layer (NSP.M365.Graph)
 
 Two separate layers:
 
-- **Token source:** `Connect-MgGraph` (one context per process) for v0.1; an MSAL per-tenant token cache later,
-  if the manager chooses concurrent multi-tenant.
-- **Transport:** `Invoke-MgGraphRequest` (default), Microsoft.Graph cmdlets (opt-in), fake
-  (fixtures), and later `Invoke-RestMethod` with a Bearer token.
+- **Token source:** `Connect-MgGraph` (one context per process): delegated as the tool's app
+  (`Connect-NSPGraph`), or app-only with a host certificate for the scheduled coverage job
+  (`Connect-NSPGraphAppOnly`). An MSAL per-tenant token cache later, if the manager chooses
+  concurrent multi-tenant.
+- **Transport:** `Invoke-MgGraphRequest` (default), fake (tests), and later `Invoke-RestMethod`
+  with a Bearer token.
 
-About eight operations sit behind the backend: list/get/create/update policy, list/create
-named location, and directory lookups. Paging and cmdlet-object → canonical conversion live
-inside each backend. A parity test pulls the same tenant through both live backends and
-requires identical normalized hashes. The cmdlet backend loads `Microsoft.Graph.Identity.SignIns`
-only when selected, to keep the legacy version-pinning problem contained.
+**As built:** every write goes through the REST transport. The Microsoft.Graph cmdlets are used only
+by `Test-NSPConditionalAccessBackendParity`, a read-only check that both see the same policies (it
+loads `Microsoft.Graph.Identity.SignIns` only when run). A cmdlet *write* backend is not built;
+see Open items.
 
 Anything that signs in through `Connect-MgGraph` (including `Invoke-MgGraphRequest`) serves one tenant at a
 time. Concurrent tenants require MSAL + `Invoke-RestMethod`; cmdlets can join only by swapping the token
@@ -220,14 +232,16 @@ in with `Connect-MgGraph -AccessToken`, one call at a time. MSAL.PS is no longer
 MSAL library directly risks conflicts with the copy bundled in `Microsoft.Graph.Authentication`,
 so it needs a small test before committing to it.
 
-Scopes: one list, `Get-NSPConditionalAccessGraphScopes` (Private). No call site requests its own list.
+Permissions come only from `Get-NSPConditionalAccessGraphScopes` (Private): `-Purpose Operator`
+(the delegated scopes, the default) or `-Purpose Coverage` (the coverage app's application
+permissions). No call site requests its own list.
 
 ### Console
 
-Built on NSP.Console (`Read-NSPChoice`, `Read-NSPConfirm`, `Write-NSPConsoleLine`,
-`Get-NSPConsoleColumnLayout`) in place of the legacy `PromptWhichOnes_TwoDataColumns`. From the
-IPSec Master Orchestrator: saved-client (tenant profile) picker, resume point, transcript, dense
-saved-answers screen.
+Built on NSP.Console (`Read-NSPChoice`, `Read-NSPConfirm`, `Write-NSPConsoleLine`) in place of the
+legacy `PromptWhichOnes_TwoDataColumns`. As built: `Start-NSPConditionalAccess` with a tenant picker
+(recorded registrations), a state header from local files, and resume from the run journals. A
+transcript and the Master Orchestrator's dense saved-answers screen are not built.
 
 ## Phases
 
@@ -237,12 +251,34 @@ saved-answers screen.
 | 0.5 | `NSP.M365.Graph` minimal: `Connect-NSPGraph` (extracted with its tests), `Invoke-NSPGraphRequest`/`Invoke-NSPGraphCollection`, transports `MgGraphRequest` + `Fake`. Repo `NSP-PoSHToolkits\NSP-Graph`. App-registration bootstrap still to extract. | **Done** |
 | 1 | Module skeleton: manifest, loader, `tools/Test-Repo.ps1`, analyzer settings, Pester module tests, docs | **Done** |
 | 2 | Definitions as data: 11 policies → `Policies/*.psd1` with standard codes; role table; `Get-`/`Test-NSPConditionalAccessDefinition`; offline `Resolve-NSPConditionalAccessPolicy`. Legacy bodies captured (`tools/Export-LegacyParityBodies.ps1`) and **all 11 match** after the documented normalization (`Tests/Parity.Tests.ps1`). | **Done** |
-| 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **In progress.** Done and offline-tested: `Register-NSPGraphAppRegistration` (NSP.M365.Graph) + `Register-NSPConditionalAccessAppRegistration`, `Connect-NSPConditionalAccessGraph`, read-only `Get-NSPConditionalAccessInventory` (including the role-table check). First dev-tenant run succeeded (see findings below). Built and offline-tested since: `{ServiceAccounts}` exclusion kind (all definitions exclude it; parity unaffected); inventory resolves policy-referenced users and detects directory-sync accounts (both sync roles); `New-NSPConditionalAccessTenantProfile` (interactive or parameter-driven; never auto-picks breakglass); `Test-NSPConditionalAccessTenant` preflight; `ConvertTo-NSPConditionalAccessSanitizedInventory` (verified leak-free on the real dev snapshot). Second dev-tenant run done; its snapshot and profile are committed, sanitized together, as `Tests/Fixtures/DevTenant` with regression tests (`Tests/DevTenant.Tests.ps1`). **Phase 3 complete** apart from the optional naming survey. |
-| 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | **Done except the backend parity test** (needs a live run with the cmdlet transport, which does not exist yet; moved to Phase 5). `New-NSPConditionalAccessDeploymentPlan`, `Set-NSPConditionalAccessPlanDecision`, `Get-NSPConditionalAccessPlanSummary`; canonical form, hash, and field diff (private). The planner gives identical output under PowerShell 5.1 and 7. See "Planning rules" below. |
-| 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | **Built and offline-tested; first live run pending** (`docs/FirstLiveRun.md`). `New-`/`Invoke-NSPConditionalAccessDeploymentRun`, `Get-NSPConditionalAccessRunSummary`, `Test-NSPConditionalAccessBackendParity` (read-only REST-versus-cmdlet check; cmdlet *writes* are not built). See "Execution rules" below. |
-| 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | **Built and offline-tested** (2026-09-25). Two-level menu over the public commands, with a header from local state only and no write path of its own. Plan review is item by item through `Set-NSPConditionalAccessPlanDecision`. |
-| 7 | Promotion + monitoring: `PromoteState`, TravelMFA templates and trip retirement, fold in NSP-ConditionalAccessChecks | **Built and offline-tested** (2026-09-25); none of it has run in a tenant yet. See "Promotion rules", "Coverage rules", and TravelMFA "As built". Not built: e-mailed coverage reports, the travel-overlap check, cleanup of orphan named locations, and binding the synced on-prem group automatically. |
-| 8 | Retire `Legacy/` (history keeps it), PoSHRepo `Azure&365/ConditionalAccess/` → `_Attic`, update ClaudeStuff 04/05 | |
+| 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **Done** apart from the optional naming survey. Registration, sign-in as the tool's app, inventory, profile builder, preflight, and sanitizer all ran against the dev tenant; its sanitized snapshot and profile are the `Tests/Fixtures/DevTenant` fixtures. |
+| 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | **Done.** Identical plans under PowerShell 5.1 and 7. The backend parity check is read-only (see Graph layer). See "Planning rules". |
+| 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | **Done and live-validated** in the dev tenant on 2026-09-25 (see "First live execution"). See "Execution rules". |
+| 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | **Built and offline-tested** (2026-09-25). Two-level menu over the public commands, a header from local state only, and no write path of its own. |
+| 7 | Promotion + monitoring: `PromoteState`, TravelMFA templates and trip retirement, fold in NSP-ConditionalAccessChecks | **Built and offline-tested** (2026-09-25), including undo, synced-group binding, orphan location cleanup, the travel-overlap check, and e-mailed scheduled reports. **Not yet run in a tenant:** see "Live validation" below. |
+| 8 | Retire `Legacy/` (history keeps it), NSP-ConditionalAccessChecks, PoSHRepo `Azure&365/ConditionalAccess/` → `_Attic`, update ClaudeStuff 04/05 | Waits on live validation of Phase 7 in the dev tenant and a first client tenant. |
+
+## Live validation
+
+What has run against a real tenant, and what is still offline-tested only. Work top to bottom in the
+dev tenant; `docs/Operations.md` has the commands.
+
+| Area | Status |
+|---|---|
+| Registration, connect, inventory, profile, preflight | Live (2026-09-24) |
+| Create and adopt (PATCH), read-back with retry | Live (2026-09-25) |
+| Adoption that removes a session control (`sessionControls: null`), NSP-BASE-MFA-01 | Run 2026-09-25 with the old code; the re-inventory result is still to confirm |
+| `AuditLog.Read.All` top-up (re-run registration once per tenant) | Pending |
+| Report-only impact and a promotion to On (NSP-ADMIN-MFA-01 is the candidate) | Pending |
+| Undo of a run | Pending (a dev-tenant undo of the promotion is a good first test) |
+| Group creation (`_azure`), on-prem script, sync, `BindSyncedGroup` | Pending |
+| Orphan named location cleanup (four US duplicates in the dev tenant) | Pending |
+| Travel: country entry end to end, then retirement | Pending |
+| Lowercase `days`/`hours` sign-in frequency (NSP-TRAVEL-SESSION-01 writes `hours`) | Pending |
+| Coverage interactive (cloud and AD sides) | Pending |
+| Scheduled coverage: coverage app, certificate, task, one held and one normal run | Pending |
+| E-mailed report via Exchange RBAC for Applications | Pending |
+| Windows PowerShell 5.1 at run time (the scheduled task uses it) | Pending; offline tests import under 5.1 and run under 7 |
 
 ## Draft policy codes (from the legacy set)
 
@@ -314,6 +350,9 @@ hybrid, so the on-prem group / `_azure` / sync flow can be tested there. Design 
   still reads exactly as before, it says so instead of reporting a content difference. The stale
   hashes recorded in the dev tenant's ownership file were corrected by hand from the verified
   inventory.
+- NSP-BASE-MFA-01 was adopted in a second run, but that session still had the pre-fix module loaded
+  (no read-back retry), so it reported NeedsReview from the same propagation lag. The re-inventory
+  that confirms `sessionControls: null` removed the sign-in frequency is still to be done.
 - An extra sign-in prompt appeared at the first inventory after `Connect-NSPConditionalAccessGraph`.
   The inventory path never calls `Connect-MgGraph`, so the prompt came from the SDK's own token
   acquisition. If it keeps happening, note it here.
@@ -362,10 +401,40 @@ portal-added 30-day sign-in frequency and an extra included group, which is why 
   interrupted attempt already created.
 - **Explicit writes:** PATCH states every managed field, including nulls for unused sections and
   sessionControls, and never sends `state`. Creates always send `clientAppTypes`.
-- **ConfirmApplied** reads back what Graph stored. Ownership records that hash, so the next plan is
-  NoChange. Any difference from the plan marks the item NeedsReview with the fields.
-- Binding the **synced** on-premises group into its slot after sync is not automated yet. Rebuild or
-  edit the tenant profile, then re-plan.
+- **ConfirmApplied** reads back what Graph stored, re-reading with growing waits for propagation.
+  Ownership records that hash, so the next plan is NoChange. Any difference from the plan marks the
+  item NeedsReview with the fields.
+- **Results:** `Succeeded`, `Skipped` (a re-check just before writing found nothing to do, such as a
+  user since disabled), `NeedsReview`, `OperatorActionRequired` (an on-premises script to run), or
+  `Failed`. Run status: `Completed`, `CompletedWithReview`, `OperatorActionRequired`, `Paused`, `Failed`.
+- **Journal for undo:** each policy or location item records `PreviousBody` (the object just before
+  the write). Member adds record `Added` only when this run actually added the user.
+- Stage lists per action are in `Get-NSPConditionalAccessRunStage` (Private).
+
+## Maintenance rules
+
+- **Synced-group binding.** In a hybrid tenant, when exactly one synced group has a slot's or
+  travel entry's expected name (`DefaultName`), the plan proposes `BindSyncedGroup`: next to the
+  `_azure` companion, or instead of creating groups for an empty slot. The run checks the group still
+  exists and is synced (`VerifySyncedGroup`), then binds it in the profile. Several synced groups of
+  that name propose nothing.
+- **Orphan named locations.** Each unreferenced duplicate of a bound country location (preflight
+  `OrphanNamedLocation`) becomes an optional `DeleteNamedLocation` item. `VerifyUnreferenced`
+  re-reads every policy before deleting.
+
+## Undo rules
+
+- `New-NSPConditionalAccessUndoPlan -Run <journal>` is offline and produces an undo plan
+  (`PlanKind = Undo`), with the run's completed items in reverse order, each reviewed and approved.
+- **Never over a later change:** policy undos go through `VerifyTarget` against the hash the run
+  recorded (`AppliedHash`), so a policy changed after the run is refused. Group and location deletes
+  go through `VerifyUnusedGroup` and `VerifyUnreferenced`.
+- Restoring a policy PATCHes its recorded earlier content (name, conditions including a device
+  filter, grant and session controls; never state), then `ConfirmApplied`. An undone adoption
+  forgets ownership; an undone update records the restored hash.
+- **Not undoable,** and listed with the reason: a retired (deleted) policy (its content is in the
+  journal), on-premises group scripts, items without recorded earlier content (journals from before
+  2026-09-25), and items that did not complete.
 
 ## Promotion rules (Phase 7)
 
@@ -424,8 +493,16 @@ RestrictExternal, so every add is a reviewed or rail-guarded write.
     coverage items.
   - Every run writes `coverage\<tenant>\job-*.json`; Held and Failed runs exit non-zero.
   - Kill switch: `Set-NSPConditionalAccessCoverageSetting -ScheduledEnabled $false`.
-  - Not built: e-mailed reports. The old job used `Mail.Send` application permission, which can send
-    as any mailbox, so it needs an Exchange application access policy first; the user decides.
+  - The job also runs the travel-overlap check and reports overlaps as warnings.
+  - **E-mail (2026-09-25).** The coverage app is never granted tenant-wide `Mail.Send` (it could send
+    as any mailbox). Exchange Online RBAC for Applications grants `Application Mail.Send` scoped to
+    the one sender mailbox; `Get-NSPConditionalAccessCoverageMailSetup` prints the commands for an
+    Exchange admin. `Coverage.Scheduled.Mail` holds `From`, `To`, and `When` (`Problems`, the default:
+    held, failed, operator action, review, or warnings; `Changes`: also any user added; `Always`). A
+    failed send is a warning in the report, never a failed run.
+  - The certificate is renewed by re-running `Register-NSPConditionalAccessCoverageApp -Execute` on the
+    job host; the report warns 30 days ahead. It never renews itself (that would need the app to
+    manage its own credentials).
 
 ## Converted-policy follow-ups
 
@@ -437,9 +514,10 @@ These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a 
 - `NSP-INTUNE-MFA-01`: `IncludeUsers All` makes its two `IncludeGroups` redundant.
 - Mobile platform policies list excluded platforms beside a specific include list, which is redundant.
 - Legacy sign-in frequency types were `Days`/`Hours`. The definitions use Graph's `days`/`hours`.
-  Confirm Graph's casing expectations during the Phase 5 test-tenant check.
-- Legacy bodies omitted `clientAppTypes` on most policies. Confirm Graph accepts that on create in
-  Phase 5, or default it to `all`.
+  Still to confirm live (see "Live validation").
+- Resolved: legacy bodies omitted `clientAppTypes`; the executor always sends it (default `all`).
+- `NSP-BASE-MFA-01` adoption drops a portal-added 30-day sign-in frequency and an extra included
+  group. The operator approved it in the dev tenant on 2026-09-25; decide per client tenant.
 
 ## Open items
 
@@ -450,4 +528,14 @@ These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a 
   used), group soft-match behavior, and whether any policy property can carry a marker.
 - Renaming NSP-IntuneApps to `NSP.M365.IntuneApps` is a separate change in that repo (psd1/psm1
   names, Start script, Test-Repo, tests that load the manifest by path, client forks via upstream merge;
-  the GUID and function names stay the same).
+  the GUID and function names stay the same). Its HANDOFF.md carries a note about NSP.M365.Graph and
+  the consent-grant lookup bug in `Register-NSPIntuneWin32AppRegistration`.
+- **Cmdlet write backend.** Asked for on 2026-09-24 (swappable backends). Writes are REST-only today;
+  the cmdlets only take part in the read-only parity check. Building cmdlet writes means a second
+  implementation of every write stage for little gain; decide whether the parity check is enough.
+- **Naming survey:** a read-only look at a few client tenants to settle the Part2/Part3 vocabulary
+  before the first client deployment.
+- **Local state growth:** scheduled coverage writes a coverage result, a plan, a run, and a job
+  report per run. Add retention (the old job kept 30 days) after the first weeks of real use.
+- **Undo of a retired travel policy** (recreate from `PreviousBody` with a new ID) is not built.
+- NSP-Graph's `app-only-registration` branch holds the app-only work; merge it with this branch.

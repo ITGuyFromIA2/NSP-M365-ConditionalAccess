@@ -4,10 +4,12 @@ Guidance for Claude Code working in this repo.
 
 ## What this is
 
-`NSP.M365.ConditionalAccess`: Conditional Access policy-as-code, migrating from the legacy
-wizard in `Legacy/`. The roadmap and every settled decision are in `PLAN.md`; read it before
-changing design. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model),
-`C:\GitRepo\NSP-Bootstrap` (test conventions), `NSP-PoSHToolkits\NSP-Console` (prompts).
+`NSP.M365.ConditionalAccess`: Conditional Access policy-as-code, replacing the legacy wizard in
+`Legacy/`. `PLAN.md` holds the design, every settled decision, the rules per area, and the
+live-validation status; read it before changing design. `docs/Operations.md` is the operator
+runbook. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model),
+`C:\GitRepo\NSP-Bootstrap` (test conventions), `NSP-PoSHToolkits\NSP-Console` (prompts),
+`NSP-PoSHToolkits\NSP-Graph` (Graph connection and transport).
 
 ## Hard rules
 
@@ -15,18 +17,35 @@ changing design. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safe
   NSP-CAManager (on-prem Certification Authority) owns the `*-CA*` noun space. The module tests enforce this.
 - **Windows PowerShell 5.1 is the floor.** No `??`, `?.`, ternary, or `-Parallel`.
 - **No client data in tracked files.** Tenant profiles, inventories, plans, and exports belong under
-  ignored `Config/Local/` or `.nsp-conditionalaccess/`. `tools/Test-Repo.ps1` gates this.
+  ignored `Config/Local/` or `.nsp-conditionalaccess/`. `tools/Test-Repo.ps1` gates this; test data
+  uses reserved domains (`.example`, `.test`, `.invalid`).
 - **Nothing writes to a tenant outside an approved plan.** Planning and resolution are offline and
-  pure. An unresolved reference throws; it is never dropped.
+  pure. An unresolved reference throws; it is never dropped. Every write stage re-reads the tenant
+  first and refuses a change the plan did not see.
 - New policies are created in report-only. Enforcement is a separate `PromoteState` plan.
 - Adding a user to MFACatchAll restricts their access. The only unattended write path is the
   scheduled coverage job, which is opt-in, rail-guarded, and limited to coverage items by the
   session check. Don't add another.
-- Graph scopes come only from `Get-NSPConditionalAccessGraphScopes`.
+- Graph permissions come only from `Get-NSPConditionalAccessGraphScopes` (`-Purpose Operator` or
+  `Coverage`). Never grant tenant-wide `Mail.Send`; report e-mail uses Exchange RBAC for Applications.
+- The dashboard has no write path of its own: it calls the public commands.
+- New write actions need a stage list (`Get-NSPConditionalAccessRunStage`), a re-check before the
+  write, and an undo entry in `New-NSPConditionalAccessUndoPlan` (or an explicit `NotUndoable` reason).
 - One function per file: `Public\Verb-NSPNoun.ps1`, `Private\*.ps1`. The manifest's
   `FunctionsToExport` must match `Public\`. Exported functions need `.SYNOPSIS` and `.EXAMPLE`.
 - `Legacy/` is frozen reference material for parity. Don't modify it beyond removing client data.
 
+## PowerShell pitfalls this code has hit
+
+- `$x = if (...) { @(...) }` unrolls: a one-item list becomes a scalar and `@()` becomes `$null`.
+  Assign lists directly. Bodies sent to Graph are checked for this in `Tests/Run.Tests.ps1`.
+- Inside `switch`, `$_` is the switch value; capture the pipeline item first.
+- Variable names are case-insensitive (`$home` is `$HOME`, `$definition` is `$Definition`).
+- Scriptblocks stored and run later (dashboard actions) see module functions, not nested helpers.
+
 ## Testing
 
-Pester 5+ (`Describe`/`It`/`Should -Be`). Run `.\tools\Test-Repo.ps1`.
+Pester 5+ (`Describe`/`It`/`Should -Be`). Run `.\tools\Test-Repo.ps1`. Tests run against an
+in-memory tenant (`Tests/Support/Get-FakeConditionalAccessTenant.ps1`) seeded from the sanitized
+dev-tenant fixture; `Tests/Support/Get-AppliedDevTenant.ps1` gives the tenant after its first run.
+The fake accepts what Graph might not, so live findings go into tests (see PLAN "First live execution").

@@ -1,0 +1,279 @@
+# Operating NSP.M365.ConditionalAccess
+
+The runbook for technicians: every task, in the order you meet it. The dashboard
+(`.\Start-NSPConditionalAccess.ps1`) offers each of these as a menu entry. The commands below are
+what it runs, for scripting or when you want the detail.
+
+Every change follows the same pattern:
+
+1. **Read.** Take an inventory, or read coverage or sign-in results. Nothing changes.
+2. **Plan.** Build a plan offline. Nothing changes.
+3. **Decide.** Approve or skip each item.
+4. **Run.** Only approved items run, one at a time, and each asks for confirmation. Just before
+   writing, the tool re-reads the tenant and refuses if anything changed since the plan.
+5. **Verify.** Re-inventory and re-plan. What you applied shows as `NoChange`.
+
+Anything a run did can be reversed with an undo plan (see "Undo a run").
+
+```powershell
+Import-Module .\NSP.M365.ConditionalAccess.psd1
+$profilePath = '.\Config\Local\TenantProfiles\<tenant id>.json'
+```
+
+## Contents
+
+- [Onboard a tenant](#onboard-a-tenant)
+- [Deploy policies](#deploy-policies)
+- [Hybrid groups: create, sync, bind](#hybrid-groups-create-sync-bind)
+- [Enforce (report-only to On)](#enforce-report-only-to-on)
+- [Travel](#travel)
+- [Coverage (MFACatchAll)](#coverage-mfacatchall)
+- [Scheduled coverage](#scheduled-coverage)
+- [Undo a run](#undo-a-run)
+- [Cleanup](#cleanup)
+- [Troubleshooting](#troubleshooting)
+
+## Onboard a tenant
+
+Do the dev tenant first. You need Global Administrator (or Application Administrator plus Privileged
+Role Administrator) for the one-time registration, and Conditional Access Administrator or Security
+Administrator afterwards.
+
+```powershell
+# 1. The tool's own app (NSP-M365-ConditionalAccess). The first call only shows a plan.
+Register-NSPConditionalAccessAppRegistration
+Register-NSPConditionalAccessAppRegistration -Execute
+
+# 2. Sign in as that app and take a read-only snapshot.
+Connect-NSPConditionalAccessGraph -Tenant 'contoso.onmicrosoft.com'     # or -UseDeviceCode
+$inventory = Get-NSPConditionalAccessInventory -Save
+$inventory.RoleTableCheck | Where-Object Status -ne 'Match'           # expect nothing
+
+# 3. The tenant profile: breakglass, service accounts, group slots, country locations.
+New-NSPConditionalAccessTenantProfile -Inventory $inventory -Interactive
+Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $profilePath | Format-Table -Wrap
+```
+
+The profile builder never picks breakglass for you. It lists every account excluded by existing
+policies, the directory-sync accounts, and any breakglass-named users, and asks about each one.
+`LockoutRisk` in the preflight means an enabled block policy doesn't exclude breakglass: fixing
+that is the first deployment.
+
+Re-run registration with `-Execute` whenever the module's permission list grows. It only adds
+consent, never removes it. The operator scopes grew on 2026-09-25 (`AuditLog.Read.All`).
+
+## Deploy policies
+
+```powershell
+$inventory = Get-NSPConditionalAccessInventory -Save
+$plan = New-NSPConditionalAccessDeploymentPlan -Inventory $inventory -TenantProfile $profilePath -Save
+Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
+(Get-Content $plan.Path | ConvertFrom-Json).Items | Where-Object ItemId -eq 'NSP-BASE-MFA-01' | ForEach-Object Differences
+
+Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-BASE-GEO-01', 'group*' -Decision Approve
+Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-BASE-MFA-01' -Decision Skip -Note 'Keep the 30-day frequency for now'
+
+$run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path
+Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path              # preview
+Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute     # confirms each item; A = all
+```
+
+What the actions mean:
+
+| Action | Meaning |
+|---|---|
+| `Create` | No matching policy exists. Created in **report-only**. |
+| `AdoptOrReview` | An existing policy matches (exactly, by legacy name, or by similarity). Approving renames it to the standard, applies the definition, and keeps its state. Read `Differences`: anything it would remove is listed. |
+| `UpdateInPlace` / `Drifted` | An owned policy differs: the definition changed, or someone edited it. Approving reapplies the definition. |
+| `NoChange` | Nothing to do. |
+| `PendingPrerequisite` / `BlockedPrerequisite` | Waits on items in this plan, or on something the tool can't create (an app such as Apple Business Manager). |
+| `Conflict` | Several live policies fit. Resolve by hand, then re-plan. |
+
+A failed run stops at the failing stage. Fix the cause and run `Invoke-...DeploymentRun -Run
+$run.Path -Execute` again: it resumes there and never duplicates a create.
+
+## Hybrid groups: create, sync, bind
+
+In a hybrid tenant, a missing slot (say MFACatchAll) plans three things:
+
+1. `group-onprem:MFACatchAll`: writes `New-Group-MFACatchAll.ps1` for a DC. Run it with the
+   target OU, then a delta sync (`Start-ADSyncSyncCycle -PolicyType Delta`).
+2. `group:MFACatchAll`: creates `Group-MFACatchAll_azure` in the cloud, so policies can ship
+   before sync. Cloud-only users go in here.
+3. The policies that use the slot, after re-planning.
+
+After sync, take a new inventory and plan again. The plan proposes `bindgroup:MFACatchAll`
+(`BindSyncedGroup`); approve it, run, and re-plan. The policies then show `UpdateInPlace` to
+target both groups. If the synced group already exists before anything is created, the plan binds
+it instead of creating groups.
+
+## Enforce (report-only to On)
+
+```powershell
+$impact = Get-NSPConditionalAccessReportOnlyImpact -Days 14 -Save      # needs Entra ID P1
+$promotion = New-NSPConditionalAccessPromotionPlan -Inventory $inventory -TenantProfile $profilePath -Impact $impact -Save
+Get-NSPConditionalAccessPlanSummary -Plan $promotion.Path | Format-Table ItemId, Action, Changes, Notes -Wrap
+Set-NSPConditionalAccessPlanDecision -Plan $promotion.Path -ItemId 'NSP-ADMIN-MFA-01' -Decision Approve
+$run = New-NSPConditionalAccessDeploymentRun -Plan $promotion.Path
+Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
+```
+
+Only owned policies that match their definition can be promoted. A preflight error computed as if
+the policy were On (for example, no breakglass exclusion on a block policy) blocks it
+(`PromotionBlocked`, with the reason in Notes). These appear as warnings to weigh, but don't block:
+- fewer than 7 days in report-only (`-MinimumSoakDays`);
+- sign-ins the policy would have blocked;
+- missing sign-in data.
+
+To go back: `New-NSPConditionalAccessPromotionPlan ... -TargetState ReportOnly`, or undo the
+promotion run.
+
+## Travel
+
+```powershell
+Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'CA'                        # standing
+Add-NSPConditionalAccessTravel -TenantProfile $profilePath -TripName 'Sales Tokyo' -Country 'FR', 'JP' -EndDate '2026-10-30'
+Get-NSPConditionalAccessTravel -TenantProfile $profilePath | Format-Table
+```
+
+Then, in order. Each step is a normal plan and run:
+
+1. **Plan.** It proposes the travel group (on-prem plus `_azure` in a hybrid tenant), any missing
+   country named location, the travel policy in report-only (`NSP-TRAVEL-CA-01` or
+   `NSP-TRAVEL-TRIP-01`), and `NSP-TRAVEL-SESSION-01` (MFA every 12 hours for travelers).
+   Approve and run.
+2. Put the traveler in the group (on-prem group in a hybrid tenant).
+3. **Promote the travel policy to On** (Enforce).
+4. **Plan again.** Now `NSP-BASE-GEO-01` shows `UpdateInPlace`: it gains the travel group as an
+   exclusion. Approve and run. The traveler can now sign in from the allowed countries.
+
+GEO-01 never exempts a travel group whose travel policy isn't On, so a traveler is never without a
+country restriction.
+
+Retiring runs in the reverse order. A trip retires after its end date; a country entry retires with
+`Remove-NSPConditionalAccessTravel -TenantProfile $profilePath -Key 'CA'`:
+
+1. Plan: GEO-01 drops the exclusion (`UpdateInPlace`), and `retire:NSP-TRAVEL-...` waits
+   (`RetirePending`). Approve and run GEO-01.
+2. Plan again: `retire:...` is now `Retire`. Approve and run. It deletes the travel policy and
+   removes the entry. Delete the group yourself when it is no longer needed.
+
+Keep each traveler in **one** travel group. Travel policies stack, so someone in two is blocked
+everywhere. Check with `Test-NSPConditionalAccessTravelOverlap -TenantProfile $profilePath`.
+
+## Coverage (MFACatchAll)
+
+Coverage finds enabled users who are in none of EnableMFA, RestrictExternal and MFACatchAll.
+**Adding someone to MFACatchAll restricts their access,** so read the list before approving.
+
+```powershell
+$coverage = Get-NSPConditionalAccessCoverage -TenantProfile $profilePath -Save      # both sides in a hybrid tenant
+$plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Save
+Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table ItemId, Action, Decision, Notes -Wrap
+Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'cloud:*', 'onprem:*' -Decision Approve
+$run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path
+Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
+```
+
+- **Cloud side:** cloud-only users, added to `Group-MFACatchAll_azure` through Graph.
+- **AD side:** enabled AD users minus `Group-MFAExempt` (unsynced on-prem accounts), added to the
+  on-prem MFACatchAll. This happens directly when this machine has the ActiveDirectory module (RSAT
+  or a DC); otherwise the tool writes `Add-MFACatchAllMembers.ps1` for a DC.
+- **Never touched:** breakglass, service accounts, sync accounts (`MSOL_*`, `AAD_*`, `Sync_*`), and
+  guests (unless `IncludeGuests`).
+- **Held plans:** everything is `CoverageHeld` when a group couldn't be read, or when adds exceed
+  25 users or 20% of users. That usually means a broken group read, not 40 new hires. For a
+  genuine first run, check the list and re-plan with `-AllowLargeChange`.
+
+Settings: `Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath` with
+`-ExemptGroup` (`''` for none), `-IncludeGuests`, `-MaxAdds`, or `-MaxAddsPercent`.
+
+## Scheduled coverage
+
+This is opt-in per tenant. It runs on one host, for example a DC, so AD adds happen directly.
+It uses its own app, `NSP-M365-ConditionalAccess-Coverage`, which can only read users and change
+group membership. Run these in an **elevated** session on that host:
+
+```powershell
+Register-NSPConditionalAccessCoverageApp                  # plan
+Register-NSPConditionalAccessCoverageApp -Execute         # app, admin consent, certificate in LocalMachine\My
+Install-NSPConditionalAccessCoverageTask -TenantProfile $profilePath             # plan: shows NotReady problems
+Install-NSPConditionalAccessCoverageTask -TenantProfile $profilePath -Execute    # every 4 h as SYSTEM
+Invoke-NSPConditionalAccessCoverageJob -TenantProfile $profilePath               # a manual run, same as the task
+```
+
+- `Microsoft.Graph.Authentication` must be installed for all users, because the task runs as SYSTEM
+  under Windows PowerShell 5.1.
+- A scheduled run adds at most 10 users (`-ScheduledMaxAdds`, never above `MaxAdds`) and never
+  lifts the rails.
+- Each run writes `.nsp-conditionalaccess\coverage\<tenant>\job-*.json`. Held and Failed runs exit
+  non-zero, so Task Scheduler shows them.
+- **Stop it:** `Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath -ScheduledEnabled $false`.
+  **Remove it:** `Unregister-ScheduledTask 'NSP Conditional Access coverage - <tenant>'`.
+- **Certificate renewal:** the report warns 30 days before expiry. Re-run
+  `Register-NSPConditionalAccessCoverageApp -Execute` on the host. The old certificate keeps
+  working until it expires.
+
+**E-mailed reports.** The app is never given tenant-wide `Mail.Send`. An Exchange admin grants it
+send-as for one mailbox only:
+
+```powershell
+(Get-NSPConditionalAccessCoverageMailSetup -TenantProfile $profilePath -From 'alerts@contoso.example').Commands
+# run those in Exchange Online PowerShell, then:
+Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath -MailFrom 'alerts@contoso.example' -MailTo 'it@contoso.example' -MailWhen Problems
+```
+
+`MailWhen` controls when a report is sent:
+- `Problems` (default): held, failed, operator action needed, or warnings (such as certificate
+  expiry or a travel overlap).
+- `Changes`: those, plus any run that added users.
+- `Always`: every run.
+
+## Undo a run
+
+```powershell
+$undo = New-NSPConditionalAccessUndoPlan -Run $run.Path -Save
+Get-NSPConditionalAccessPlanSummary -Plan $undo.Path | Format-Table ItemId, Action, Notes -Wrap
+Set-NSPConditionalAccessPlanDecision -Plan $undo.Path -ItemId 'undo:*' -Decision Approve
+$undoRun = New-NSPConditionalAccessDeploymentRun -Plan $undo.Path
+Invoke-NSPConditionalAccessDeploymentRun -Run $undoRun.Path -Execute
+```
+
+Undo reverses a run's completed items, newest first:
+
+| The run... | Undo... |
+|---|---|
+| created a policy | deletes it |
+| adopted or updated a policy | restores its earlier content and name |
+| promoted a policy | returns it to its earlier state |
+| created a group or named location | deletes it, only if no policy uses it |
+| bound a synced group | unbinds it |
+| deleted a named location | recreates it |
+| added a user to MFACatchAll | removes them |
+
+Anything changed since the run is refused rather than overwritten. Some things can't be undone,
+and the plan lists them with the reason:
+- deleted travel policies (their content is saved in the run journal);
+- on-prem group scripts;
+- runs from before 2026-09-25.
+
+Run journals are under `.nsp-conditionalaccess\runs\<tenant>\`.
+
+## Cleanup
+
+Deployment plans offer `DeleteNamedLocation` for each unreferenced duplicate of a bound country
+location (left behind by the legacy wizard). Approving any of them is optional. The run checks
+again that no policy uses the location before deleting it.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `NeedsReview`, and "still reads exactly as before the update" | The change hadn't propagated when it was read back; the tool already waits about a minute. Re-inventory and re-plan: `NoChange` means it applied. |
+| `Run stopped: ... changed since the plan` | Someone edited the policy after you planned. Nothing was written. Re-inventory, re-plan, and review the new differences. |
+| `The Graph session lacks ...` or `is signed in as app ...` | Run `Connect-NSPConditionalAccessGraph -Tenant ...`. If a scope is missing, re-run `Register-NSPConditionalAccessAppRegistration -Execute` first. |
+| An extra sign-in prompt right after connecting | The Graph SDK's first token request. Harmless. Note it in PLAN.md if it repeats. |
+| Error 1007 "does not match the schema" | A malformed request body. Fixed on 2026-09-25; re-import the module (`Import-Module ... -Force`) in any session opened before that. |
+| `CoverageHeld` | Read the plan's `Held` reasons: an unreadable group, a missing `_azure` companion, or too many adds. |
+| Impact `Available: False` | No Entra ID P1, or the account lacks a reports-reading role. Promotion still works; it warns. |
+| A scheduled run `Failed`, "not the coverage app" | The certificate thumbprint in the record doesn't match the store, or the task runs as an account without access to the certificate. Re-run `Register-NSPConditionalAccessCoverageApp -Execute` as that account's store owner. |

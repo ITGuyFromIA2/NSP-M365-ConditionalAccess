@@ -47,7 +47,7 @@
         PSData = @{
             Tags = @('ConditionalAccess', 'Entra', 'MicrosoftGraph', 'M365', 'NSP')
             ProjectUri = 'https://github.com/ITGuyFromIA2/NSP-ConditionalAccess'
-            ReleaseNotes = 'Module skeleton. See PLAN.md for the migration roadmap.'
+            ReleaseNotes = 'Pre-release. See CHANGELOG.md, and PLAN.md "Live validation" for what has run against a tenant.'
         }
     }
 }

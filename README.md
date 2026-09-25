@@ -1,130 +1,111 @@
 # NSP.M365.ConditionalAccess
 
 Conditional Access policy-as-code for Microsoft Entra tenants. Policy definitions are data files.
-A per-tenant profile binds their symbolic references (groups, breakglass accounts, named
+A per-tenant profile binds their symbolic references (breakglass accounts, groups, named
 locations) to real object IDs. Every tenant change goes through the same staged flow as
-NSP.M365.IntuneApps: discover, validate, plan, approve, execute one item at a time, record.
+NSP.M365.IntuneApps: discover, plan, approve, run one item at a time, and record.
 
-**Status:** discovery, planning, and execution have run against a dev tenant. Promotion to On,
-TravelMFA, CatchAll coverage (interactive and scheduled), and the dashboard are built and tested
-offline, but have not run in a tenant yet. The legacy wizard under [`Legacy/`](Legacy/README.md)
-stays for reference until Phase 8. The roadmap and decision log are in [PLAN.md](PLAN.md). To
-write a policy, see [docs/PolicyDefinitions.md](docs/PolicyDefinitions.md).
+It covers the baseline policies, adopting and renaming existing policies, promotion from
+report-only to On, TravelMFA (per-country and per-trip exceptions), MFACatchAll coverage
+(interactive or scheduled, cloud and AD), and undo.
 
-## Dashboard
+**Status.** Discovery, planning, and policy create/adopt ran against the dev tenant. Promotion,
+travel, coverage, undo, cleanup, and the dashboard pass offline tests but have not run in a tenant
+yet. [PLAN.md](PLAN.md) "Live validation" tracks each one. Don't use it in a client tenant until
+those pass in the dev tenant. The legacy wizard under [`Legacy/`](Legacy/README.md) stays until Phase 8.
 
-```powershell
-.\Start-NSPConditionalAccess.ps1            # or: Import-Module .\NSP.M365.ConditionalAccess.psd1; Start-NSPConditionalAccess
-```
+## Safety model
 
-Menus: Discover, Tenant profile, Deploy policies, Enforce, Travel, and Coverage, plus [0] for
-the connection and app registration. Every change is a plan reviewed item by item, then a run that
-confirms again per item. The dashboard calls the same commands as below.
+- **Nothing writes to a tenant outside an approved plan.** Plans are built offline. You approve
+  each item, and each item confirms again when it runs.
+- **Re-checked before every write.** The tool re-reads the tenant and refuses if anything changed
+  since the plan. After writing, it reads back what Graph stored.
+- **Report-only first.** New policies are created in report-only. Enforcement is a separate, gated
+  promotion plan.
+- **Unresolvable references stop the plan.** A missing breakglass account or group is never
+  silently dropped, unlike in the legacy wizard.
+- **Everything can be undone** from the run journal, except where a plan says why not.
+- **One unattended write path:** scheduled coverage. It's opt-in, runs on its own narrow app, stays
+  within a size cap, and can only run coverage items.
 
 ## Requirements
 
-- Windows PowerShell 5.1 or PowerShell 7
-- `Microsoft.Graph.Authentication` once tenant operations are implemented
-- A signed-in operator with the Conditional Access Administrator or Security Administrator role
+- Windows PowerShell 5.1 or PowerShell 7.
+- `Microsoft.Graph.Authentication` (installed through NSP.Bootstrap on first connect when
+  available). The scheduled task needs it installed for all users.
+- Sibling modules, installed or checked out next to this repository: `NSP.M365.Graph`
+  (`NSP-PoSHToolkits\NSP-Graph`) and, for the dashboard and interactive profile builder,
+  `NSP.Console` (`NSP-PoSHToolkits\NSP-Console`).
+- Roles:
+  - Global Administrator for the one-time app registrations;
+  - Conditional Access Administrator or Security Administrator for policy work;
+  - Reports Reader or Security Reader to read sign-in results (these also need Entra ID P1).
+- Optional: the ActiveDirectory module (RSAT or a DC) for the AD side of coverage; an Exchange
+  administrator for scheduled report e-mail.
 
-## First run in a tenant
-
-Needs `NSP.M365.Graph`, either installed or checked out as `NSP-PoSHToolkits\NSP-Graph`. It is loaded
-automatically. Run in a dev tenant before any client tenant.
-
-```powershell
-Import-Module .\NSP.M365.ConditionalAccess.psd1
-
-# 1. Create this tool's own app in the tenant. The first run only shows a plan.
-Register-NSPConditionalAccessAppRegistration                 # sign in as a tenant admin; review the plan
-Register-NSPConditionalAccessAppRegistration -Execute        # confirm prompt names the tenant + actions
-
-# 2. Sign in as that app, then take a read-only snapshot.
-Connect-NSPConditionalAccessGraph -Tenant 'contoso.onmicrosoft.com'   # tenant ID or default domain, quoted
-$inventory = Get-NSPConditionalAccessInventory -Save
-$inventory.RoleTableCheck | Where-Object Status -ne 'Match'
-
-# 3. Build the tenant profile (offline, from the snapshot) and run the preflight.
-$tenantProfile = New-NSPConditionalAccessTenantProfile -Inventory $inventory -Interactive
-Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $tenantProfile.Path | Format-Table -Wrap
-
-# 4. Plan (offline), review, and decide. Nothing runs until an item is Approved.
-$plan = New-NSPConditionalAccessDeploymentPlan -Inventory $inventory -TenantProfile $tenantProfile.Path -Save
-Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
-($plan.Items | Where-Object ItemId -eq 'NSP-BASE-MFA-01').Differences     # field-level detail
-Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-BASE-GEO-01' -Decision Approve
-```
-
-Steps 3 and 4 work from saved files, so they can be repeated without signing in again.
+## Start
 
 ```powershell
-# 5. Run the approved items: a journal first, then a preview, then execution (confirms each item).
-$run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path
-Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path
-Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
+.\Start-NSPConditionalAccess.ps1
 ```
 
-Before the first run in any tenant, follow [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
+The dashboard has menus for Discover, Tenant profile, Deploy policies, Enforce, Travel, and
+Coverage, plus [0] for the connection and app registration. For each task step by step, with the
+commands, see **[docs/Operations.md](docs/Operations.md)**. Before the first write in any tenant,
+see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 
-### Enforce (report-only to On)
+## Commands
 
-New policies are always created in report-only. Promotion is its own gated plan: only owned
-policies that match their definition, blocked by preflight errors, and warned about a short soak
-or sign-ins they would have blocked.
+| Area | Command | What it does |
+|---|---|---|
+| Setup | `Register-NSPConditionalAccessAppRegistration` | The tool's delegated app in a tenant (plan-only without `-Execute`). |
+| | `Connect-NSPConditionalAccessGraph` | Sign in as that app. |
+| | `Start-NSPConditionalAccess` | The dashboard. |
+| Discover | `Get-NSPConditionalAccessInventory` | Read-only snapshot (`-Save`). |
+| | `New-NSPConditionalAccessTenantProfile` | Build the tenant profile from a snapshot (`-Interactive`). |
+| | `Test-NSPConditionalAccessTenant` | Offline preflight: lockout risk, breakglass, service accounts, orphans. |
+| | `Test-NSPConditionalAccessBackendParity` | Read-only: REST and the Graph cmdlets see the same policies. |
+| | `ConvertTo-NSPConditionalAccessSanitizedInventory` | Turn a snapshot into a test fixture with every identifier replaced. |
+| Definitions | `Get-NSPConditionalAccessDefinition`, `Test-NSPConditionalAccessDefinition` | Load and lint `Policies\*.psd1`. |
+| | `Resolve-NSPConditionalAccessPolicy` | Definition + profile → Graph body, offline. |
+| Plan and run | `New-NSPConditionalAccessDeploymentPlan` | Create, adopt, update, prerequisites, bindings, travel, cleanup. |
+| | `Get-NSPConditionalAccessPlanSummary`, `Set-NSPConditionalAccessPlanDecision` | Review; approve or skip items. |
+| | `New-NSPConditionalAccessDeploymentRun`, `Invoke-NSPConditionalAccessDeploymentRun`, `Get-NSPConditionalAccessRunSummary` | Journal, preview, execute (resumable). |
+| | `New-NSPConditionalAccessUndoPlan` | Reverse a run as a reviewed plan. |
+| Enforce | `Get-NSPConditionalAccessReportOnlyImpact` | What report-only policies would have done, from sign-in logs. |
+| | `New-NSPConditionalAccessPromotionPlan` | Gated report-only → On (or back). |
+| Travel | `Add-`, `Get-`, `Remove-NSPConditionalAccessTravel` | Country and trip entries in the profile. |
+| | `Test-NSPConditionalAccessTravelOverlap` | Travelers in more than one travel group. |
+| Coverage | `Get-NSPConditionalAccessCoverage`, `New-NSPConditionalAccessCoveragePlan` | Uncovered users; one reviewed add per user, behind rails. |
+| | `Set-NSPConditionalAccessCoverageSetting` | Exempt group, guests, rails, scheduled switch, report e-mail. |
+| | `Register-NSPConditionalAccessCoverageApp`, `Install-NSPConditionalAccessCoverageTask`, `Invoke-NSPConditionalAccessCoverageJob` | Scheduled coverage: narrow app-only app, task, job. |
+| | `Get-NSPConditionalAccessCoverageMailSetup` | Exchange commands for mailbox-scoped report e-mail. |
 
-```powershell
-$impact = Get-NSPConditionalAccessReportOnlyImpact -Days 14 -Save        # needs Entra ID P1
-$plan = New-NSPConditionalAccessPromotionPlan -Inventory $inventory -TenantProfile $profilePath -Impact $impact -Save
-Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
-Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-ADMIN-MFA-01' -Decision Approve
-# then New-/Invoke-NSPConditionalAccessDeploymentRun as above. -TargetState ReportOnly rolls back.
-```
+Every command has help: `Get-Help <command> -Full`.
 
-### Travel
+## Documentation
 
-```powershell
-Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'CA'                                   # standing allowance
-Add-NSPConditionalAccessTravel -TenantProfile $profilePath -TripName 'Sales Tokyo' -Country 'FR', 'JP' -EndDate '2026-10-30'
-```
+| Document | For |
+|---|---|
+| [docs/Operations.md](docs/Operations.md) | The runbook: onboarding, deploying, groups, enforcing, travel, coverage, undo, troubleshooting. |
+| [docs/FirstLiveRun.md](docs/FirstLiveRun.md) | Checklist for the first write in a tenant, and what the dev tenant's first run found. |
+| [docs/PolicyDefinitions.md](docs/PolicyDefinitions.md) | Writing or changing a policy definition. |
+| [PLAN.md](PLAN.md) | Design, every settled decision, rules per area, live-validation status, open items. |
+| [CHANGELOG.md](CHANGELOG.md) | What changed. |
 
-Then plan and run: the travel group, any missing country location, the travel policy (report-only),
-and the shared session policy. After the travel policy is promoted to On, the next plan excludes the
-group from NSP-BASE-GEO-01. Trips retire after their end date (or `Remove-NSPConditionalAccessTravel`)
-in the reverse order: GEO-01 first, then the travel policy.
+## Local state
 
-### Coverage (MFACatchAll)
+These contain client identifiers, are ignored by Git, and must never be committed:
 
-Finds enabled users in none of EnableMFA, RestrictExternal, or MFACatchAll: cloud-only users
-through Graph, AD users (minus the exempt group) through the ActiveDirectory module, or both for a
-hybrid tenant. **Adding to MFACatchAll restricts access**, so every add is reviewed, and a plan
-with an unreadable group or too many adds is held.
-
-```powershell
-$coverage = Get-NSPConditionalAccessCoverage -TenantProfile $profilePath -Save
-$plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Save
-Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
-```
-
-Scheduled coverage is opt-in per tenant. It uses a second app with only User.Read.All and
-GroupMember.ReadWrite.All and a certificate on the job host, with a stricter add cap:
-
-```powershell
-Register-NSPConditionalAccessCoverageApp -Execute                        # elevated, on the job host
-Install-NSPConditionalAccessCoverageTask -TenantProfile $profilePath -Execute
-Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath -ScheduledEnabled $false   # kill switch
-```
-
-The profile builder never picks breakglass for you. It lists the accounts that existing policies
-exclude, the directory-sync accounts, and any breakglass-named users, and asks you to sort each
-one. Group slots and country locations are proposed from the snapshot. A slot with no match is
-recorded as missing, for the planner to create.
-
-`ConvertTo-NSPConditionalAccessSanitizedInventory` turns a snapshot into a test fixture with every
-tenant identifier replaced. It refuses to return anything if an original identifier would survive.
-
-Registration uses the Graph SDK's default app with application-management scopes. Every later
-sign-in uses this tool's own app. Deleting `NSP-M365-ConditionalAccess` in the tenant revokes all
-of its access.
+| Path | Holds |
+|---|---|
+| `Config\Local\AppRegistrations\` | The tool's app per tenant (`Coverage\` for the scheduled coverage app). |
+| `Config\Local\TenantProfiles\` | Tenant profiles (bindings, travel entries, coverage settings). |
+| `.nsp-conditionalaccess\inventory\` | Snapshots. |
+| `.nsp-conditionalaccess\plans\` | Deployment, promotion (`promote-*`), coverage (`coverage-*`), and undo (`undo-*`) plans. |
+| `.nsp-conditionalaccess\runs\` | Run journals, and generated on-premises scripts (`<run>-onprem\`). |
+| `.nsp-conditionalaccess\ownership\` | Which live policy each definition owns. |
+| `.nsp-conditionalaccess\impact\`, `coverage\` | Sign-in results; coverage results and scheduled job reports. |
 
 ## Validation
 
@@ -132,11 +113,6 @@ of its access.
 .\tools\Test-Repo.ps1
 ```
 
-This runs a client-data gate, a parser check, a Windows PowerShell 5.1 import check, PSScriptAnalyzer, and
-Pester 5+. `-InstallDeps` installs missing test dependencies through NSP.Bootstrap.
-
-## Local state
-
-Tenant profiles (`Config/Local/`) and inventories, plans, and run journals
-(`.nsp-conditionalaccess/`) contain client identifiers. They are ignored by Git and must never be
-committed.
+This runs a client-data gate, a parser check, a Windows PowerShell 5.1 import check, PSScriptAnalyzer,
+and Pester 5+ (offline, against an in-memory tenant seeded from the sanitized dev-tenant snapshot).
+`-InstallDeps` installs missing test dependencies through NSP.Bootstrap.

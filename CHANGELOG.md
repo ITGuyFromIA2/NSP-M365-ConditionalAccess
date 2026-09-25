@@ -41,5 +41,14 @@
   and ordered retirement. NSP-BASE-GEO-01 v2 excludes travel groups whose policy is On.
 - Planner: owned policies are never matched to another definition.
 - Dashboard: `Start-NSPConditionalAccess` and `Start-NSPConditionalAccess.ps1`.
+- Undo: `New-NSPConditionalAccessUndoPlan` reverses a run from its journal as a reviewed plan,
+  refusing anything changed since. Journals now record each object's earlier content.
+- Maintenance in deployment plans: `BindSyncedGroup` once the on-premises group has synced, and
+  optional `DeleteNamedLocation` for unreferenced duplicate country locations.
+- `Test-NSPConditionalAccessTravelOverlap`; the scheduled coverage job reports overlaps too.
+- Scheduled coverage reports by e-mail, sent as one mailbox through Exchange RBAC for Applications
+  (`Get-NSPConditionalAccessCoverageMailSetup`; `Set-NSPConditionalAccessCoverageSetting -MailFrom/-MailTo/-MailWhen`).
+- Docs: `docs/Operations.md` (runbook); README, PLAN (with "Live validation"), FirstLiveRun, and
+  PolicyDefinitions brought up to date.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

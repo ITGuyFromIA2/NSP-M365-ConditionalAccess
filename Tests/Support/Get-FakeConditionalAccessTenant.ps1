@@ -80,6 +80,11 @@ function Get-FakeConditionalAccessTenant {
                 if ($state.AfterWrite) { & $state.AfterWrite $collection $store[$id] }
                 return $null
             }
+            'DELETE' {
+                if (-not $store.Contains($id)) { throw "Request_ResourceNotFound: $collection/$id" }
+                $store.Remove($id)
+                return $null
+            }
         }
         throw "Fake tenant cannot handle $Method $path"
     }.GetNewClosure()

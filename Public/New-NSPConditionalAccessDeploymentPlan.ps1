@@ -48,7 +48,7 @@ function New-NSPConditionalAccessDeploymentPlan {
 
     if ($Inventory -is [string]) { $Inventory = Get-Content -LiteralPath $Inventory -Raw | ConvertFrom-Json }
     if ($TenantProfile -is [string]) { $TenantProfile = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json }
-    if (-not $Definition) { $Definition = @(Get-NSPConditionalAccessDefinition) }
+    if (-not $Definition) { $Definition = @(Get-NSPConditionalAccessDefinition) + @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $TenantProfile) }
     function Get-Value { param($Object, [string]$Key) Get-NSPConditionalAccessMapValue $Object $Key }
     function Get-List { param($Object, [string]$Key) @(Get-NSPConditionalAccessMapValue $Object $Key | Where-Object { $null -ne $_ }) }
 
@@ -86,12 +86,37 @@ function New-NSPConditionalAccessDeploymentPlan {
         if (-not $entry.TemplateId) { $candidates.Add($entry) }
     }
 
+    # A policy this tool owns is never a candidate for another definition, even when its own
+    # definition is not in this plan (for example an ended trip's policy awaiting retirement).
+    $ownership = Get-NSPConditionalAccessOwnership -TenantId $tenantId -ConfigRoot $ConfigRoot
+    foreach ($ownedId in $ownership.Keys) {
+        $owned = $liveById[[string]$ownership[$ownedId].ObjectId]
+        if ($owned) { $owned.ClaimedBy = $ownedId }
+    }
+
+    # --- Travel ----------------------------------------------------------------------------------
+    # Active: every current travel group. Enforced: those whose travel policy is owned and On; only
+    # these are excluded from NSP-BASE-GEO-01, so a traveler always has a country restriction.
+    $travelEntries = @(Get-NSPConditionalAccessTravelEntry -TenantProfile $TenantProfile)
+    $travelByKey = @{}
+    foreach ($travel in $travelEntries) { $travelByKey[$travel.Key] = $travel }
+    $activeTravelIds = @($travelEntries | Where-Object Status -eq 'Active' | ForEach-Object { $_.Ids })
+    $enforcedTravelIds = @(foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) {
+            $record = $ownership[$travel.PolicyId]
+            $live = if ($record) { $liveById[[string]$record.ObjectId] } else { $null }
+            if ($live -and $live.State -eq 'enabled') { $travel.Ids }
+        })
+    $resolveDirectory = @{
+        Applications = $applications
+        TravelGroups = @{ Active = $activeTravelIds; Enforced = $enforcedTravelIds }
+    }
+
     # --- Prerequisites -----------------------------------------------------------------------
     $prerequisites = [ordered]@{}
     $items = [System.Collections.Generic.List[object]]::new()
     function ConvertTo-PlanItem {
         param([string]$ItemId, [string]$Kind, [string]$Action, [hashtable]$Extra = @{})
-        $actionable = $Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation'
+        $actionable = $Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation', 'Retire'
         $item = [ordered]@{
             ItemId = $ItemId
             Kind = $Kind
@@ -115,12 +140,13 @@ function New-NSPConditionalAccessDeploymentPlan {
         [pscustomobject]$item
     }
     function Get-GroupPrerequisite {
-        param([string]$Slot)
-        $cloudId = "group:$Slot"
+        # A slot group ('group:<Slot>') or a travel group ('travelgroup:<Key>'); same shape either way.
+        param([string]$Slot, [string]$Prefix = 'group', [string]$Name)
+        $cloudId = "$($Prefix):$Slot"
         if (-not $prerequisites.Contains($cloudId)) {
-            $name = if ($slotDefaults.ContainsKey($Slot)) { $slotDefaults[$Slot] } else { "Group-$Slot" }
+            $name = if ($Name) { $Name } elseif ($slotDefaults.ContainsKey($Slot)) { $slotDefaults[$Slot] } else { "Group-$Slot" }
             if ($hybrid) {
-                $prerequisites["group-onprem:$Slot"] = ConvertTo-PlanItem "group-onprem:$Slot" 'Prerequisite' 'CreateOnPremGroup' @{
+                $prerequisites["$Prefix-onprem:$Slot"] = ConvertTo-PlanItem "$Prefix-onprem:$Slot" 'Prerequisite' 'CreateOnPremGroup' @{
                     DisplayName = $name
                     DesiredBody = [ordered]@{ name = $name; groupScope = 'Global'; groupCategory = 'Security' }
                     Reason = "Slot $Slot has no group. Hybrid tenant: create '$name' in Active Directory (a script is generated at execution) so on-premises membership syncs; re-plan after sync to add it to the slot."
@@ -178,6 +204,17 @@ function New-NSPConditionalAccessDeploymentPlan {
                     if (-not $iso) { $blocked.Add('{Country:Home} needs HomeCountry in the tenant profile') }
                     elseif (-not (Get-Value $countries $iso)) { $missing.Add(@{ Kind = 'Country'; Name = $iso }) }
                 }
+                'TravelGroup' {
+                    $travel = $travelByKey[$reference.Name]
+                    if (-not $travel) { $blocked.Add("{TravelGroup:$($reference.Name)} has no travel entry in the tenant profile") }
+                    elseif (-not $travel.Ids.Count) { $missing.Add(@{ Kind = 'TravelGroup'; Name = $reference.Name }) }
+                }
+                'TravelGroups' {
+                    # The session policy needs at least one travel group to exist.
+                    if ($reference.Name -eq 'Active' -and -not $activeTravelIds.Count) {
+                        foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) { $missing.Add(@{ Kind = 'TravelGroup'; Name = $travel.Key }) }
+                    }
+                }
             }
         }
 
@@ -186,7 +223,14 @@ function New-NSPConditionalAccessDeploymentPlan {
             continue
         }
         if ($missing.Count) {
-            $dependsOn = @($missing | ForEach-Object { if ($_.Kind -eq 'Group') { Get-GroupPrerequisite $_.Name } else { Get-CountryPrerequisite $_.Name } })
+            $dependsOn = @($missing | ForEach-Object {
+                    $need = $_   # inside switch, $_ is the switch value
+                    switch ($need.Kind) {
+                        'Group' { Get-GroupPrerequisite $need.Name }
+                        'TravelGroup' { Get-GroupPrerequisite -Slot $need.Name -Prefix 'travelgroup' -Name $travelByKey[$need.Name].DefaultName }
+                        default { Get-CountryPrerequisite $need.Name }
+                    }
+                } | Select-Object -Unique)
             $item = ConvertTo-PlanItem $id 'Policy' 'PendingPrerequisite' @{
                 DefinitionId = $id; DisplayName = $displayName; DependsOn = $dependsOn
                 Reason = "Waits on $($dependsOn -join ', '). Re-plan after they run."
@@ -201,7 +245,7 @@ function New-NSPConditionalAccessDeploymentPlan {
             continue
         }
 
-        $body = Resolve-NSPConditionalAccessPolicy -Definition $def -TenantProfile $TenantProfile -Directory $directory
+        $body = Resolve-NSPConditionalAccessPolicy -Definition $def -TenantProfile $TenantProfile -Directory $resolveDirectory
         $canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $body
         $resolved.Add([pscustomobject]@{
                 Id = $id; DisplayName = $displayName; LegacyNames = $legacyNames; Definition = $def
@@ -211,7 +255,6 @@ function New-NSPConditionalAccessDeploymentPlan {
     }
 
     # --- Match resolved definitions to live policies -------------------------------------------
-    $ownership = Get-NSPConditionalAccessOwnership -TenantId $tenantId -ConfigRoot $ConfigRoot
     foreach ($entry in $resolved) {
         if ($ownership.ContainsKey($entry.Id)) {
             $live = $liveById[[string]$ownership[$entry.Id].ObjectId]
@@ -290,8 +333,44 @@ function New-NSPConditionalAccessDeploymentPlan {
         $policyItems[$entry.Id] = ConvertTo-PlanItem $entry.Id 'Policy' $action $extra
     }
 
+    # --- Travel retirement --------------------------------------------------------------------
+    # Reverse of the create order: the group must leave every other policy's exclusions (in
+    # practice NSP-BASE-GEO-01, which this same plan updates) before its travel policy is deleted.
+    $retireItems = foreach ($travel in @($travelEntries | Where-Object Status -ne 'Active')) {
+        $record = $ownership[$travel.PolicyId]
+        $live = if ($record) { $liveById[[string]$record.ObjectId] } else { $null }
+        $why = if ($travel.Status -eq 'Expired') { "The trip ended $($travel.EndDate)." } else { 'Retirement was requested.' }
+        $excludedBy = @(foreach ($policy in $livePolicies) {
+                if ($live -and (Get-Value $policy 'id') -eq $live.Id) { continue }
+                $excluded = @(Get-List (Get-Value (Get-Value $policy 'conditions') 'users') 'excludeGroups')
+                if (@($travel.Ids | Where-Object { $_ -in $excluded }).Count) { Get-Value $policy 'displayName' }
+            })
+        $extra = @{ DefinitionId = $travel.PolicyId; DisplayName = if ($live) { $live.DisplayName } else { $travel.PolicyId }; DesiredBody = [ordered]@{ travelKey = $travel.Key } }
+        if ($live) { $extra += @{ LiveObjectId = $live.Id; LiveDisplayName = $live.DisplayName; LiveState = $live.State; LiveHash = $live.Hash; Confidence = 'Owned' } }
+        if ($excludedBy.Count) {
+            $extra.Reason = "$why Its group is still excluded by: $($excludedBy -join ', '). Approve and run that update first (it restores the country restriction), then re-plan to retire."
+            $extra.DependsOn = @($policyItems.Values | Where-Object { $_.LiveDisplayName -in $excludedBy } | ForEach-Object ItemId)
+            ConvertTo-PlanItem "retire:$($travel.PolicyId)" 'Policy' 'RetirePending' $extra
+        } else {
+            $extra.Reason = "$why $(if ($live) { "Deletes '$($live.DisplayName)', then" } else { 'No live policy remains;' }) removes the entry from the tenant profile. The group '$($travel.DefaultName)' is left for you to delete."
+            ConvertTo-PlanItem "retire:$($travel.PolicyId)" 'Policy' 'Retire' $extra
+        }
+    }
+    # The shared session policy goes once no travel entry is active.
+    $sessionRecord = $ownership['NSP-TRAVEL-SESSION-01']
+    $sessionLive = if ($sessionRecord) { $liveById[[string]$sessionRecord.ObjectId] } else { $null }
+    if ($sessionLive -and -not @($travelEntries | Where-Object Status -eq 'Active').Count) {
+        $retireItems = @($retireItems) + (ConvertTo-PlanItem 'retire:NSP-TRAVEL-SESSION-01' 'Policy' 'Retire' @{
+                DefinitionId = 'NSP-TRAVEL-SESSION-01'; DisplayName = $sessionLive.DisplayName; Confidence = 'Owned'
+                LiveObjectId = $sessionLive.Id; LiveDisplayName = $sessionLive.DisplayName; LiveState = $sessionLive.State; LiveHash = $sessionLive.Hash
+                DesiredBody = [ordered]@{ travelKey = $null }
+                Reason = "No travel entry is active. Deletes '$($sessionLive.DisplayName)'."
+            })
+    }
+
     foreach ($item in $prerequisites.Values) { $items.Add($item) }
     foreach ($def in $Definition) { $items.Add($policyItems[$def['Id']]) }
+    foreach ($item in @($retireItems)) { $items.Add($item) }
 
     $findings = @(Test-NSPConditionalAccessTenant -Inventory $Inventory -TenantProfile $TenantProfile)
     $plan = [pscustomobject][ordered]@{

@@ -20,6 +20,7 @@ function Get-NSPConditionalAccessRunStage {
         'CreateNamedLocation' { @('VerifyTarget', 'CreateNamedLocation', 'BindProfile') }
         'CreateOnPremGroup' { @('WriteOnPremScript') }
         'PromoteState' { @('VerifyState', 'PatchState', 'ConfirmState') }
+        'Retire' { @('VerifyRetire', 'DeletePolicy', 'ForgetTravel') }
         'AddCloudMember' { @('VerifyMember', 'AddMember') }
         'AddOnPremMember' { @('AddOnPremMember') }
         default { throw "Action '$Action' cannot be executed." }

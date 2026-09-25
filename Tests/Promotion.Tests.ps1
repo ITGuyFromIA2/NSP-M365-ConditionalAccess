@@ -9,37 +9,7 @@ BeforeAll {
     $script:fixtures = Join-Path $PSScriptRoot 'Fixtures\DevTenant'
     $script:tenantId = (Get-Content (Join-Path $script:fixtures 'Inventory.json') -Raw | ConvertFrom-Json).TenantId
 
-    function Get-AppliedTenant {
-        # The dev tenant after the first live run: ADMIN-MFA-01 created in report-only,
-        # BLOCK-01 and GEO-01 adopted (enabled). Returns the fake tenant, a fresh inventory of it, and paths.
-        param([string]$Name)
-        $root = Join-Path $TestDrive $Name
-        $inventory = Get-Content (Join-Path $script:fixtures 'Inventory.json') -Raw | ConvertFrom-Json
-        $profilePath = Join-Path $root "Config\Local\TenantProfiles\$($script:tenantId).json"
-        New-Item -ItemType Directory -Path (Split-Path -Parent $profilePath) -Force | Out-Null
-        Copy-Item (Join-Path $script:fixtures 'TenantProfile.json') $profilePath
-        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $inventory -TenantProfile $profilePath -ConfigRoot $root -Save
-        Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-ADMIN-MFA-01', 'NSP-BASE-BLOCK-01', 'NSP-BASE-GEO-01' -Decision Approve -Confirm:$false | Out-Null
-        $run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path -ConfigRoot $root
-        $fake = Get-FakeConditionalAccessTenant -Inventory $inventory
-        Set-NSPGraphTransport -Name Fake -Responder $fake.Responder
-        Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $root | Out-Null
-        $fake.State.Writes.Clear(); $fake.State.Bodies.Clear()
-        @{ Root = $root; Fake = $fake.State; ProfilePath = $profilePath; BaseInventory = $inventory }
-    }
-    function Get-LiveInventory {
-        param($Tenant)
-        $inventory = $Tenant.BaseInventory | ConvertTo-Json -Depth 32 | ConvertFrom-Json
-        $inventory.Policies = @($Tenant.Fake.Policies.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
-        $inventory.Groups = @($Tenant.Fake.Groups.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
-        $inventory.NamedLocations = @($Tenant.Fake.Locations.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
-        $inventory
-    }
-    function Get-OwnedId {
-        param($Tenant, [string]$DefinitionId)
-        (Get-Content (Join-Path $Tenant.Root ".nsp-conditionalaccess\ownership\$($script:tenantId).json") -Raw | ConvertFrom-Json).Policies.$DefinitionId.ObjectId
-    }
-    function Get-PlanItem { param($Plan, [string]$Id) @($Plan.Items | Where-Object ItemId -eq $Id)[0] }
+    . (Join-Path $PSScriptRoot 'Support\Get-AppliedDevTenant.ps1')
     function Get-TestImpact {
         param([hashtable[]]$Policies, [bool]$Available = $true)
         [pscustomobject]@{

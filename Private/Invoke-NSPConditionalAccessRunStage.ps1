@@ -265,6 +265,36 @@ function Invoke-NSPConditionalAccessRunStage {
             }
             return "Read back: $desiredState$(if ($attempt) { " after $attempt re-read(s)" })."
         }
+        'VerifyRetire' {
+            # The safety order, re-checked at run time: no other policy may still exclude the
+            # travel group, or deleting its travel policy would leave travelers unrestricted.
+            $travelKey = Get-Value $Item.DesiredBody 'travelKey'
+            $entry = @(Get-NSPConditionalAccessTravelEntry -TenantProfile (Get-Content -LiteralPath $Run.ProfilePath -Raw | ConvertFrom-Json) | Where-Object Key -eq $travelKey)[0]
+            $groupIds = if ($entry) { @($entry.Ids) } else { @() }
+            $blocking = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object {
+                    (Get-Value $_ 'id') -ne $Item.LiveObjectId -and
+                    @(@(Get-Value (Get-Value (Get-Value $_ 'conditions') 'users') 'excludeGroups') | Where-Object { $_ -in $groupIds }).Count
+                } | ForEach-Object { Get-Value $_ 'displayName' })
+            if ($blocking.Count) { throw "The travel group is still excluded by: $($blocking -join ', '). Nothing was deleted. Update that policy first, then re-plan." }
+            if (-not $Item.LiveObjectId) { return 'No live travel policy to delete.' }
+            $live = Get-LivePolicy $Item.LiveObjectId
+            if (-not $live) { Add-ItemValue AlreadyApplied $true; return 'The travel policy is already gone.' }
+            if ((Get-PolicyHash $live) -ne $Item.LiveHash) { throw "Policy '$(Get-Value $live 'displayName')' changed since the plan. Nothing was deleted. Re-plan." }
+            return 'No other policy excludes the travel group; the travel policy is unchanged.'
+        }
+        'DeletePolicy' {
+            if (-not $Item.LiveObjectId -or ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied)) { return 'Nothing to delete.' }
+            try { Invoke-NSPGraphRequest -Method DELETE -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" | Out-Null }
+            catch { if (-not (Test-NotFound $_)) { throw } }
+            return "Deleted $($Item.LiveObjectId)."
+        }
+        'ForgetTravel' {
+            $travelKey = Get-Value $Item.DesiredBody 'travelKey'
+            Remove-NSPConditionalAccessTravelRecord -TenantId $Run.TenantId -ProfilePath $Run.ProfilePath -DefinitionId $Item.DefinitionId -TravelKey $travelKey -ConfigRoot $ConfigRoot -Confirm:$false
+            if (-not $travelKey) { return "Removed the ownership record for $($Item.DefinitionId)." }
+            Add-ItemValue Notes @(@($Item.Notes) + "Delete the travel group for '$travelKey' when it is no longer needed (on-premises too, in a hybrid tenant).")
+            return "Removed travel entry '$travelKey' and its ownership record."
+        }
         'VerifyMember' {
             # Re-check just before writing: the user may have been disabled or covered since the plan.
             $userId = Get-Value $Item.DesiredBody 'userId'
@@ -345,7 +375,7 @@ function Invoke-NSPConditionalAccessRunStage {
         }
         'BindProfile' {
             $kind, $key = $Item.ItemId -split ':', 2
-            $bindKind = if ($kind -eq 'group') { 'Group' } else { 'Country' }
+            $bindKind = switch ($kind) { 'group' { 'Group' } 'travelgroup' { 'TravelGroup' } default { 'Country' } }
             Write-NSPConditionalAccessProfileBinding -ProfilePath $Run.ProfilePath -Kind $bindKind -Key $key -ObjectId $Item.ObjectId -Label $desiredName
             return "Bound $($Item.ObjectId) to $bindKind $key in the tenant profile. Re-plan to use it."
         }

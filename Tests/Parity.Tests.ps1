@@ -16,6 +16,8 @@ BeforeAll {
     $script:fixtureRoot = Join-Path $PSScriptRoot 'Fixtures'
     $script:tenantProfile = Get-Content (Join-Path $script:fixtureRoot 'TenantProfile.json') -Raw | ConvertFrom-Json
     $script:directory = Get-Content (Join-Path $script:fixtureRoot 'Directory.json') -Raw | ConvertFrom-Json
+    # The legacy wizard had no travel groups: NSP-BASE-GEO-01's {TravelGroups:Enforced} resolves to nothing.
+    $script:directory | Add-Member -NotePropertyName TravelGroups -NotePropertyValue @{ Active = @(); Enforced = @() }
 }
 
 Describe 'Legacy parity' {

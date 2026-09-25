@@ -125,7 +125,7 @@ Describe 'Invoke-NSPConditionalAccessDeploymentRun' {
             $ownership = Get-Content (Join-Path $script:s.Root ".nsp-conditionalaccess\ownership\$($script:tenantId).json") -Raw | ConvertFrom-Json
             @($ownership.Policies.PSObject.Properties.Name | Sort-Object) | Should -Be @('NSP-ADMIN-MFA-01', 'NSP-BASE-BLOCK-01', 'NSP-BASE-GEO-01')
             $ownership.Policies.'NSP-BASE-GEO-01'.AppliedHash | Should -Be (Get-PlanItem $script:s.Plan 'NSP-BASE-GEO-01').DesiredHash
-            $ownership.Policies.'NSP-BASE-GEO-01'.AppliedVersion | Should -Be 1
+            $ownership.Policies.'NSP-BASE-GEO-01'.AppliedVersion | Should -Be (Get-NSPConditionalAccessDefinition -Id 'NSP-BASE-GEO-01')['Version']
             $slot = $script:tenantProfile.Groups.MFACatchAll
             $slot.Missing | Should -BeFalse
             $slot.Labels | Should -Be @('Group-MFACatchAll_azure')

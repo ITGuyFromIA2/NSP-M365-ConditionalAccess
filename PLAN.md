@@ -178,6 +178,27 @@ Conditional Access cannot express "block unless in group X *and* in country Y" i
 - Trips carry an end date. Conditional Access has no expiry, so the plan proposes retirement after the end date;
   nothing is retired automatically. This also matters because a tenant can have at most 195 policies.
 
+**As built (Phase 7, 2026-09-25):**
+
+- Travel entries live in the tenant profile (`Travel.Entries`), managed with
+  `Add-/Get-/Remove-NSPConditionalAccessTravel`. The planner generates the policies from them.
+  Countries use the key `<ISO>`; trips use `TRIP-NN`, from a counter that is never reused. Groups
+  are `Group-Travel-<ISO>` and `Group-Travel-Trip-NN`: on-premises plus an `_azure` companion in a
+  hybrid tenant, like the slot groups.
+- **Create order:** GEO-01 excludes `{TravelGroups:Enforced}`, meaning only groups whose travel
+  policy is owned and **On**. A report-only travel policy restricts nothing, so the order is:
+  create (report-only), promote, re-plan, then the GEO-01 update. The session policy includes
+  `{TravelGroups:Active}`.
+- **Retire order:** an expired or `RetireRequested` entry gets no definition. GEO-01 drops its
+  exclusion in the same plan, and the travel policy's `retire:` item stays `RetirePending` until
+  no live policy excludes the group. `VerifyRetire` re-checks this against the live tenant before
+  deleting. `Retire` deletes the policy, then removes the ownership record and the profile entry.
+  Groups are left for the operator. NSP-TRAVEL-SESSION-01 retires once no entry is active.
+- Owned policies are never matching candidates for another definition, so a new trip cannot adopt
+  an expiring trip's policy.
+- Not built yet: the overlapping-membership check (one travel group per user). It needs group
+  membership reads and belongs with coverage.
+
 ### Graph layer (NSP.M365.Graph)
 
 Two separate layers:

@@ -8,6 +8,7 @@
     Description = 'Conditional Access policy-as-code: declarative policy definitions, tenant profiles, drift-aware planning, and staged, approved execution against Microsoft Graph.'
     PowerShellVersion = '5.1'
     FunctionsToExport = @(
+        'Add-NSPConditionalAccessTravel'
         'Connect-NSPConditionalAccessGraph'
         'ConvertTo-NSPConditionalAccessSanitizedInventory'
         'Get-NSPConditionalAccessCoverage'
@@ -16,6 +17,7 @@
         'Get-NSPConditionalAccessPlanSummary'
         'Get-NSPConditionalAccessReportOnlyImpact'
         'Get-NSPConditionalAccessRunSummary'
+        'Get-NSPConditionalAccessTravel'
         'Invoke-NSPConditionalAccessDeploymentRun'
         'New-NSPConditionalAccessCoveragePlan'
         'New-NSPConditionalAccessDeploymentPlan'
@@ -23,6 +25,7 @@
         'New-NSPConditionalAccessPromotionPlan'
         'New-NSPConditionalAccessTenantProfile'
         'Register-NSPConditionalAccessAppRegistration'
+        'Remove-NSPConditionalAccessTravel'
         'Resolve-NSPConditionalAccessPolicy'
         'Set-NSPConditionalAccessCoverageSetting'
         'Set-NSPConditionalAccessPlanDecision'

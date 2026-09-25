@@ -10,14 +10,22 @@ function Write-NSPConditionalAccessProfileBinding {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ProfilePath,
-        [Parameter(Mandatory)][ValidateSet('Group', 'Country')][string]$Kind,
+        [Parameter(Mandatory)][ValidateSet('Group', 'TravelGroup', 'Country')][string]$Kind,
         [Parameter(Mandatory)][string]$Key,
         [Parameter(Mandatory)][string]$ObjectId,
         [string]$Label
     )
 
     $tenantProfile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
-    if ($Kind -eq 'Group') {
+    if ($Kind -eq 'TravelGroup') {
+        $entry = $tenantProfile.Travel.Entries.$Key
+        if (-not $entry) { throw "The tenant profile has no travel entry '$Key'." }
+        if ($ObjectId -notin @($entry.Ids)) {
+            $entry.Ids = @(@($entry.Ids | Where-Object { $_ }) + $ObjectId)
+            $entry.Labels = @(@($entry.Labels | Where-Object { $_ }) + $Label)
+        }
+        $entry.Missing = $false
+    } elseif ($Kind -eq 'Group') {
         $slot = $tenantProfile.Groups.$Key
         if (-not $slot) {
             $slot = [pscustomobject]@{ Ids = @(); Labels = @(); Missing = $true; DefaultName = $null }

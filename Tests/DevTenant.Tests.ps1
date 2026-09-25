@@ -44,8 +44,9 @@ Describe 'Dev tenant fixture' {
     }
 
     It 'resolves every definition that has its prerequisites, and refuses the rest' {
-        $directory = $script:inventory.Directory
-        $resolved = [System.Collections.Generic.List[string]]::new()
+        # No travel entries in this tenant: the planner would pass empty travel group sets.
+        $directory = @{ Applications = $script:inventory.Directory.Applications; TravelGroups = @{ Active = @(); Enforced = @() } }
+        $resolved =[System.Collections.Generic.List[string]]::new()
         $refused = [System.Collections.Generic.List[string]]::new()
         foreach ($definition in Get-NSPConditionalAccessDefinition) {
             try {

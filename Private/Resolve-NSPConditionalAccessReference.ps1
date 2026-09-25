@@ -38,6 +38,18 @@ function Resolve-NSPConditionalAccessReference {
             $groups = Get-NSPConditionalAccessMapValue $TenantProfile 'Groups'
             Get-BoundId (Get-NSPConditionalAccessMapValue $groups $Name) "{Group:$Name}"
         }
+        'TravelGroup' {
+            $entries = Get-NSPConditionalAccessMapValue (Get-NSPConditionalAccessMapValue $TenantProfile 'Travel') 'Entries'
+            Get-BoundId (Get-NSPConditionalAccessMapValue $entries $Name) "{TravelGroup:$Name}"
+        }
+        'TravelGroups' {
+            # A set the planner computes (Active: every current travel group; Enforced: those whose
+            # travel policy is On). It may legitimately be empty, but it must have been computed.
+            if ($Name -notin 'Active', 'Enforced') { throw "$Context : {TravelGroups:$Name} must be Active or Enforced." }
+            $sets = Get-NSPConditionalAccessMapValue $Directory 'TravelGroups'
+            if ($null -eq $sets) { throw "$Context : {TravelGroups:$Name} needs the planner's travel group sets (Directory.TravelGroups)." }
+            @(Get-NSPConditionalAccessMapValue $sets $Name | Where-Object { $_ })
+        }
         'Role' {
             $table = Get-NSPConditionalAccessRoleTable
             if (-not $table.ContainsKey($Name)) { throw "$Context : {Role:$Name} is not in the role table." }

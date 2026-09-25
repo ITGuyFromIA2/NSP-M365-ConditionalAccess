@@ -21,6 +21,7 @@
         'Register-NSPConditionalAccessAppRegistration'
         'Resolve-NSPConditionalAccessPolicy'
         'Set-NSPConditionalAccessPlanDecision'
+        'Test-NSPConditionalAccessBackendParity'
         'Test-NSPConditionalAccessDefinition'
         'Test-NSPConditionalAccessTenant'
     )

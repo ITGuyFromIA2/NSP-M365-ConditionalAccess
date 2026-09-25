@@ -22,5 +22,8 @@
   `Set-NSPConditionalAccessPlanDecision`, `Get-NSPConditionalAccessPlanSummary`. Definitions gain
   `LegacyNames`. The sanitizer and client-data gate no longer treat Graph `@odata` annotation keys as
   e-mail addresses.
+- Execution: `New-`/`Invoke-NSPConditionalAccessDeploymentRun`, `Get-NSPConditionalAccessRunSummary`
+  (staged, journaled, resumable; verify-before-write, idempotent creates, read-back ownership),
+  and `Test-NSPConditionalAccessBackendParity`. First live-run checklist in `docs/FirstLiveRun.md`.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

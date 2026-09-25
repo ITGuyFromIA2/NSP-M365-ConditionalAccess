@@ -46,6 +46,15 @@ Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-BASE-GEO-01' 
 
 Steps 3 and 4 work from saved files, so they can be repeated without signing in again.
 
+```powershell
+# 5. Run the approved items: a journal first, then a preview, then execution (confirms each item).
+$run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path
+Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path
+Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
+```
+
+Before the first run in any tenant, follow [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
+
 The profile builder never picks breakglass for you. It lists the accounts that existing policies
 exclude, the directory-sync accounts, and any breakglass-named users, and asks you to sort each
 one. Group slots and country locations are proposed from the snapshot. A slot with no match is

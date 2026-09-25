@@ -218,7 +218,7 @@ saved-answers screen.
 | 2 | Definitions as data: 11 policies → `Policies/*.psd1` with standard codes; role table; `Get-`/`Test-NSPConditionalAccessDefinition`; offline `Resolve-NSPConditionalAccessPolicy`. Legacy bodies captured (`tools/Export-LegacyParityBodies.ps1`) and **all 11 match** after the documented normalization (`Tests/Parity.Tests.ps1`). | **Done** |
 | 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **In progress.** Done and offline-tested: `Register-NSPGraphAppRegistration` (NSP.M365.Graph) + `Register-NSPConditionalAccessAppRegistration`, `Connect-NSPConditionalAccessGraph`, read-only `Get-NSPConditionalAccessInventory` (including the role-table check). First dev-tenant run succeeded (see findings below). Built and offline-tested since: `{ServiceAccounts}` exclusion kind (all definitions exclude it; parity unaffected); inventory resolves policy-referenced users and detects directory-sync accounts (both sync roles); `New-NSPConditionalAccessTenantProfile` (interactive or parameter-driven; never auto-picks breakglass); `Test-NSPConditionalAccessTenant` preflight; `ConvertTo-NSPConditionalAccessSanitizedInventory` (verified leak-free on the real dev snapshot). Second dev-tenant run done; its snapshot and profile are committed, sanitized together, as `Tests/Fixtures/DevTenant` with regression tests (`Tests/DevTenant.Tests.ps1`). **Phase 3 complete** apart from the optional naming survey. |
 | 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | **Done except the backend parity test** (needs a live run with the cmdlet transport, which does not exist yet; moved to Phase 5). `New-NSPConditionalAccessDeploymentPlan`, `Set-NSPConditionalAccessPlanDecision`, `Get-NSPConditionalAccessPlanSummary`; canonical form, hash, and field diff (private). The planner gives identical output under PowerShell 5.1 and 7. See "Planning rules" below. |
-| 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | |
+| 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | **Built and offline-tested; first live run pending** (`docs/FirstLiveRun.md`). `New-`/`Invoke-NSPConditionalAccessDeploymentRun`, `Get-NSPConditionalAccessRunSummary`, `Test-NSPConditionalAccessBackendParity` (read-only REST-versus-cmdlet check; cmdlet *writes* are not built). See "Execution rules" below. |
 | 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | |
 | 7 | Promotion + monitoring: `PromoteState`, TravelMFA templates and trip retirement, fold in NSP-ConditionalAccessChecks | |
 | 8 | Retire `Legacy/` (history keeps it), PoSHRepo `Azure&365/ConditionalAccess/` → `_Attic`, update ClaudeStuff 04/05 | |
@@ -307,6 +307,26 @@ On the dev tenant, the plan adopts the renamed legacy block policy by content, a
 legacy policies by name. The only change for both lockout-risk block policies is adding the
 breakglass and service-account exclusions. For NSP-BASE-MFA-01 it shows that adopting would remove a
 portal-added 30-day sign-in frequency and an extra included group, which is why it is left for review.
+
+## Execution rules (Phase 5)
+
+- A run journal (`.nsp-conditionalaccess/runs`) holds a plan's **approved** items in plan order, each
+  with fixed stages. Policies: `VerifyTarget`, `CreatePolicy` or `PatchPolicy`, `ConfirmApplied`,
+  `RecordOwnership`. Groups and locations: `VerifyTarget`, create, `BindProfile`. On-premises groups:
+  `WriteOnPremScript`, which leaves the item `OperatorActionRequired`. Every transition is saved
+  immediately.
+- Execution requires the tool's own app in the run's tenant and confirms each item. The first
+  failure stops the run, and a rerun resumes at the failed stage. Items never run out of order.
+- **VerifyTarget** re-reads the live policy and refuses if its canonical hash differs from what the
+  plan saw. Nothing is written over an unreviewed change.
+- **Idempotent creates:** create stages look up the target by name themselves and adopt what an
+  interrupted attempt already created.
+- **Explicit writes:** PATCH states every managed field, including nulls for unused sections and
+  sessionControls, and never sends `state`. Creates always send `clientAppTypes`.
+- **ConfirmApplied** reads back what Graph stored. Ownership records that hash, so the next plan is
+  NoChange. Any difference from the plan marks the item NeedsReview with the fields.
+- Binding the **synced** on-premises group into its slot after sync is not automated yet. Rebuild or
+  edit the tenant profile, then re-plan.
 
 ## Converted-policy follow-ups
 

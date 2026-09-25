@@ -1,0 +1,254 @@
+function Invoke-NSPConditionalAccessRunStage {
+    <#
+    .SYNOPSIS
+        Performs one stage of one run item. Returns a short message; throws on failure. Mutates the item.
+    .DESCRIPTION
+        Safety properties:
+          - VerifyTarget re-reads the tenant immediately before writing. A policy changed since the
+            plan (canonical hash differs from what the plan saw) stops the run. Nothing is written
+            over a change the operator did not review.
+          - Create stages look the target up again themselves before creating, and reuse an object
+            an earlier interrupted attempt already made, so resuming a run never creates duplicates.
+          - PATCH bodies state every managed field explicitly (empty lists, nulls for absent sections,
+            clientAppTypes 'all'), so an approved removal really removes. State is never sent.
+          - ConfirmApplied re-reads what Graph stored. The ownership record holds that hash. If it
+            differs from the plan's desired hash, the item is marked NeedsReview with the fields.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]$Run,
+        [Parameter(Mandatory)]$Item,
+        [Parameter(Mandatory)][string]$Stage,
+        [string]$ConfigRoot
+    )
+
+    function Get-Value { param($Object, [string]$Key) Get-NSPConditionalAccessMapValue $Object $Key }
+    function Add-ItemValue {
+        param([string]$Name, $Value)
+        $Item | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force
+    }
+    function Test-NotFound { param($ErrorRecord) "$ErrorRecord" -match 'Request_ResourceNotFound|ResourceNotFound|NotFound|404' }
+    function Get-LivePolicy {
+        param([string]$Id)
+        try { Invoke-NSPGraphRequest -Uri "identity/conditionalAccess/policies/$Id" }
+        catch { if (Test-NotFound $_) { $null } else { throw } }
+    }
+    function Get-PolicyHash {
+        param($Policy)
+        Get-NSPConditionalAccessPolicyHash -Canonical (ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $Policy)
+    }
+    function Get-Filtered {
+        param([string]$Path, [string]$Filter, [string]$Select)
+        @(Invoke-NSPGraphCollection -Uri "$Path`?`$filter=$([uri]::EscapeDataString($Filter))&`$select=$Select")
+    }
+    function ConvertTo-Hashtable {
+        param($Value)
+        if ($null -eq $Value) { return $null }
+        if ($Value -is [System.Collections.IDictionary]) {
+            $copy = [ordered]@{}
+            foreach ($key in $Value.Keys) { $copy[[string]$key] = ConvertTo-Hashtable $Value[$key] }
+            return $copy
+        }
+        if ($Value -is [System.Management.Automation.PSCustomObject]) {
+            $copy = [ordered]@{}
+            foreach ($p in $Value.PSObject.Properties) { $copy[$p.Name] = ConvertTo-Hashtable $p.Value }
+            return $copy
+        }
+        if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return , @($Value | ForEach-Object { ConvertTo-Hashtable $_ }) }
+        $Value
+    }
+    function Get-WriteBody {
+        # Every managed field explicit; for PATCH, sections the definition does not use are nulled.
+        param([switch]$ForPatch)
+        $desired = ConvertTo-Hashtable $Item.DesiredBody
+        $conditions = if ($desired.Contains('conditions')) { $desired['conditions'] } else { [ordered]@{} }
+        $shape = [ordered]@{
+            users = @('includeUsers', 'excludeUsers', 'includeGroups', 'excludeGroups', 'includeRoles', 'excludeRoles')
+            applications = @('includeApplications', 'excludeApplications', 'includeUserActions')
+            platforms = @('includePlatforms', 'excludePlatforms')
+            locations = @('includeLocations', 'excludeLocations')
+        }
+        $out = [ordered]@{}
+        foreach ($section in $shape.Keys) {
+            if ($conditions.Contains($section) -and $conditions[$section]) {
+                $block = [ordered]@{}
+                foreach ($key in $shape[$section]) { $block[$key] = if ($conditions[$section].Contains($key)) { @($conditions[$section][$key]) } else { @() } }
+                $out[$section] = $block
+            } elseif ($section -in 'users', 'applications') {
+                $block = [ordered]@{}
+                foreach ($key in $shape[$section]) { $block[$key] = @() }
+                $out[$section] = $block
+            } elseif ($ForPatch) {
+                $out[$section] = $null
+            }
+        }
+        $out['clientAppTypes'] = if ($conditions.Contains('clientAppTypes')) { @($conditions['clientAppTypes']) } else { @('all') }
+        $out['signInRiskLevels'] = if ($conditions.Contains('signInRiskLevels')) { @($conditions['signInRiskLevels']) } else { @() }
+        if ($ForPatch) { $out['devices'] = $null }
+
+        $body = [ordered]@{ displayName = $desired['displayName'] }
+        if (-not $ForPatch) { $body['state'] = $desired['state'] }
+        $body['conditions'] = $out
+        $body['grantControls'] = if ($desired.Contains('grantControls')) { $desired['grantControls'] } else { $null }
+        $body['sessionControls'] = if ($desired.Contains('sessionControls')) { $desired['sessionControls'] } elseif ($ForPatch) { $null } else { $null }
+        if (-not $ForPatch -and $null -eq $body['sessionControls']) { $body.Remove('sessionControls') }
+        if (-not $ForPatch -and $null -eq $body['grantControls']) { $body.Remove('grantControls') }
+        $body
+    }
+    function Find-PolicyByName {
+        param([string]$Name)
+        @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object { (Get-Value $_ 'displayName') -ceq $Name })
+    }
+
+    $desiredName = Get-Value $Item.DesiredBody 'displayName'
+    $isPolicy = $Item.Kind -eq 'Policy'
+
+    switch ($Stage) {
+        'VerifyTarget' {
+            if ($isPolicy -and $Item.Action -eq 'Create') {
+                if ($Item.ObjectId) { return "Created earlier in this run: $($Item.ObjectId)." }
+                $same = @(Find-PolicyByName $desiredName)
+                if (-not $same.Count) { return 'No policy with this name exists.' }
+                if ($same.Count -eq 1 -and (Get-PolicyHash $same[0]) -eq $Item.DesiredHash) {
+                    Add-ItemValue ObjectId (Get-Value $same[0] 'id')
+                    return "Already present with the desired content (an earlier attempt): $($Item.ObjectId). It will be recorded, not recreated."
+                }
+                $detail = if ($same.Count -gt 1) { "$($same.Count) policies have that name" } else {
+                    $fields = (Compare-NSPConditionalAccessCanonicalPolicy -Live (ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $same[0]) -Desired (ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $Item.DesiredBody)).Differences | ForEach-Object Field
+                    "it differs in: $($fields -join ', ')"
+                }
+                throw "A policy named '$desiredName' already exists ($detail). Re-plan."
+            }
+            if ($isPolicy) {
+                $live = Get-LivePolicy $Item.LiveObjectId
+                if (-not $live) { throw "Policy $($Item.LiveObjectId) no longer exists. Re-plan." }
+                $hash = Get-PolicyHash $live
+                if ($hash -eq $Item.LiveHash) { return 'Live policy is unchanged since the plan.' }
+                if ($hash -eq $Item.DesiredHash -and (Get-Value $live 'displayName') -ceq $desiredName) {
+                    Add-ItemValue AlreadyApplied $true
+                    return 'Live policy already matches the definition (an earlier attempt); no update needed.'
+                }
+                throw "Policy '$(Get-Value $live 'displayName')' changed since the plan was made. Nothing was written. Re-plan and review the new differences."
+            }
+            if ($Item.Action -eq 'CreateGroup') {
+                if ($Item.ObjectId) { return "Created earlier in this run: $($Item.ObjectId)." }
+                $same = @(Get-Filtered 'groups' "displayName eq '$($desiredName -replace "'", "''")'" 'id,displayName,onPremisesSyncEnabled')
+                $cloud = @($same | Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') })
+                if ($same.Count -gt 1 -or ($same.Count -eq 1 -and -not $cloud.Count)) { throw "Group name '$desiredName' is already used ($($same.Count) match(es)). Resolve it, then re-plan." }
+                if ($cloud.Count -eq 1) {
+                    Add-ItemValue ObjectId (Get-Value $cloud[0] 'id')
+                    return "Cloud group '$desiredName' already exists ($($Item.ObjectId)); it will be bound, not recreated."
+                }
+                return 'No group with this name exists.'
+            }
+            if ($Item.Action -eq 'CreateNamedLocation') {
+                if ($Item.ObjectId) { return "Created earlier in this run: $($Item.ObjectId)." }
+                $countries = @(Get-Value $Item.DesiredBody 'countriesAndRegions')
+                $same = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/namedLocations' | Where-Object {
+                        (Get-Value $_ 'displayName') -ceq $desiredName -and ((@(Get-Value $_ 'countriesAndRegions') | Sort-Object) -join ',') -eq (($countries | Sort-Object) -join ',')
+                    })
+                if ($same.Count -eq 1) {
+                    Add-ItemValue ObjectId (Get-Value $same[0] 'id')
+                    return "Named location '$desiredName' already exists ($($Item.ObjectId)); it will be bound, not recreated."
+                }
+                if ($same.Count -gt 1) { throw "Several named locations are called '$desiredName'. Resolve them, then re-plan." }
+                return 'No matching named location exists.'
+            }
+        }
+        'CreatePolicy' {
+            if ($Item.ObjectId) { return "Not created again; using $($Item.ObjectId)." }
+            # Re-check here too: after an interruption, VerifyTarget may already be marked done.
+            $same = @(Find-PolicyByName $desiredName)
+            if ($same.Count) {
+                if ($same.Count -eq 1 -and (Get-PolicyHash $same[0]) -eq $Item.DesiredHash) {
+                    Add-ItemValue ObjectId (Get-Value $same[0] 'id')
+                    return "Found the policy an interrupted attempt created: $($Item.ObjectId)."
+                }
+                throw "A policy named '$desiredName' appeared since verification. Nothing was created. Re-plan."
+            }
+            $created = Invoke-NSPGraphRequest -Method POST -Uri 'identity/conditionalAccess/policies' -Body (Get-WriteBody)
+            Add-ItemValue ObjectId (Get-Value $created 'id')
+            return "Created $($Item.ObjectId) in state $(Get-Value $Item.DesiredBody 'state')."
+        }
+        'PatchPolicy' {
+            Add-ItemValue ObjectId $Item.LiveObjectId
+            if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Skipped: already applied.' }
+            Invoke-NSPGraphRequest -Method PATCH -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" -Body (Get-WriteBody -ForPatch) | Out-Null
+            return "Updated $($Item.LiveObjectId) and named it '$desiredName'. State unchanged."
+        }
+        'ConfirmApplied' {
+            $live = Get-LivePolicy $Item.ObjectId
+            if (-not $live) { throw "Policy $($Item.ObjectId) could not be read back." }
+            $canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $live
+            $hash = Get-NSPConditionalAccessPolicyHash -Canonical $canonical
+            Add-ItemValue AppliedHash $hash
+            $notes = [System.Collections.Generic.List[string]]::new()
+            if ($hash -ne $Item.DesiredHash) {
+                $desired = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $Item.DesiredBody
+                $fields = (Compare-NSPConditionalAccessCanonicalPolicy -Live $canonical -Desired $desired).Differences | ForEach-Object Field
+                $notes.Add("Graph stored different content than planned in: $($fields -join ', ').")
+            }
+            if ((Get-Value $live 'displayName') -cne $desiredName) { $notes.Add("Display name is '$(Get-Value $live 'displayName')'.") }
+            if ($Item.Action -eq 'Create' -and (Get-Value $live 'state') -ne (Get-Value $Item.DesiredBody 'state')) {
+                $notes.Add("State is $(Get-Value $live 'state'), expected $(Get-Value $Item.DesiredBody 'state').")
+            }
+            if ($notes.Count) {
+                Add-ItemValue Result 'NeedsReview'
+                Add-ItemValue Notes @(@($Item.Notes) + $notes)
+                return "Applied, with differences to review: $($notes -join ' ')"
+            }
+            return 'Read back: matches the definition.'
+        }
+        'RecordOwnership' {
+            Write-NSPConditionalAccessOwnership -TenantId $Run.TenantId -DefinitionId $Item.DefinitionId -ObjectId $Item.ObjectId `
+                -AppliedHash $Item.AppliedHash -AppliedVersion $Item.DefinitionVersion -RunId $Run.RunId -ConfigRoot $ConfigRoot
+            return "Recorded: $($Item.DefinitionId) owns $($Item.ObjectId)."
+        }
+        'CreateGroup' {
+            if ($Item.ObjectId) { return "Not created again; using $($Item.ObjectId)." }
+            $same = @(Get-Filtered 'groups' "displayName eq '$($desiredName -replace "'", "''")'" 'id,displayName,onPremisesSyncEnabled' |
+                    Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') })
+            if ($same.Count -eq 1) {
+                Add-ItemValue ObjectId (Get-Value $same[0] 'id')
+                return "Found the group an interrupted attempt created: $($Item.ObjectId)."
+            }
+            $created = Invoke-NSPGraphRequest -Method POST -Uri 'groups' -Body (ConvertTo-Hashtable $Item.DesiredBody)
+            Add-ItemValue ObjectId (Get-Value $created 'id')
+            return "Created cloud group '$desiredName' ($($Item.ObjectId))."
+        }
+        'CreateNamedLocation' {
+            if ($Item.ObjectId) { return "Not created again; using $($Item.ObjectId)." }
+            $created = Invoke-NSPGraphRequest -Method POST -Uri 'identity/conditionalAccess/namedLocations' -Body (ConvertTo-Hashtable $Item.DesiredBody)
+            Add-ItemValue ObjectId (Get-Value $created 'id')
+            return "Created named location '$desiredName' ($($Item.ObjectId))."
+        }
+        'BindProfile' {
+            $kind, $key = $Item.ItemId -split ':', 2
+            $bindKind = if ($kind -eq 'group') { 'Group' } else { 'Country' }
+            Write-NSPConditionalAccessProfileBinding -ProfilePath $Run.ProfilePath -Kind $bindKind -Key $key -ObjectId $Item.ObjectId -Label $desiredName
+            return "Bound $($Item.ObjectId) to $bindKind $key in the tenant profile. Re-plan to use it."
+        }
+        'WriteOnPremScript' {
+            $name = Get-Value $Item.DesiredBody 'name'
+            $folder = Join-Path (Split-Path -Parent $Run.Path) "$($Run.RunId)-onprem"
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            $script = Join-Path $folder "New-$($name -replace '[^A-Za-z0-9-]', '').ps1"
+            $escaped = $name -replace "'", "''"
+            @(
+                '# Generated by NSP.M365.ConditionalAccess. Run on a domain controller or a host with the ActiveDirectory module.'
+                '# Then run a delta sync on the Entra Connect server (Start-ADSyncSyncCycle -PolicyType Delta),'
+                '# take a new inventory, and rebuild or update the tenant profile so the synced group joins its slot.'
+                'param([Parameter(Mandatory)][string]$OrganizationalUnit)'
+                'Import-Module ActiveDirectory -ErrorAction Stop'
+                "if (Get-ADGroup -Filter `"Name -eq '$($escaped -replace "'", "''")'`" -ErrorAction SilentlyContinue) { Write-Warning 'Group already exists; nothing to do.'; return }"
+                "New-ADGroup -Name '$escaped' -SamAccountName '$escaped' -GroupScope Global -GroupCategory Security -Path `$OrganizationalUnit ``"
+                "    -Description 'Conditional Access group managed by NSP.M365.ConditionalAccess.'"
+            ) | Set-Content -LiteralPath $script -Encoding UTF8
+            Add-ItemValue Result 'OperatorActionRequired'
+            Add-ItemValue Notes @(@($Item.Notes) + "Run $script on-premises, then sync and re-plan.")
+            return "Wrote $script. Operator action required."
+        }
+        default { throw "Unknown stage '$Stage'." }
+    }
+}

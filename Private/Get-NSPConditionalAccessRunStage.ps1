@@ -1,0 +1,24 @@
+function Get-NSPConditionalAccessRunStage {
+    <#
+    .SYNOPSIS
+        The ordered stages an approved plan action runs through.
+    .DESCRIPTION
+        Every write is bracketed: VerifyTarget re-reads the tenant immediately before writing and
+        refuses if it no longer matches the plan, and ConfirmApplied re-reads after writing so
+        the ownership record holds what Graph actually stored.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][string]$Action
+    )
+
+    switch ($Action) {
+        'Create' { @('VerifyTarget', 'CreatePolicy', 'ConfirmApplied', 'RecordOwnership') }
+        { $_ -in 'AdoptOrReview', 'UpdateInPlace', 'Drifted' } { @('VerifyTarget', 'PatchPolicy', 'ConfirmApplied', 'RecordOwnership') }
+        'CreateGroup' { @('VerifyTarget', 'CreateGroup', 'BindProfile') }
+        'CreateNamedLocation' { @('VerifyTarget', 'CreateNamedLocation', 'BindProfile') }
+        'CreateOnPremGroup' { @('WriteOnPremScript') }
+        default { throw "Action '$Action' cannot be executed." }
+    }
+}

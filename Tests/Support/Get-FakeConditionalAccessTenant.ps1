@@ -1,0 +1,75 @@
+# In-memory tenant for the Fake transport: Conditional Access policies, named locations, and
+# groups, seeded from an inventory. PATCH replaces each top-level property it names, and a
+# null value removes it. A test can inject a failure: $state.FailNext = @{ Method = 'GET'; Match = 'policies/'; Times = 1 }.
+function Get-FakeConditionalAccessTenant {
+    param([Parameter(Mandatory)]$Inventory)
+
+    # A variable, not a function: GetNewClosure() captures variables only.
+    $toStore = { param($Value) if ($null -eq $Value) { return $null }; ConvertTo-Json -InputObject $Value -Depth 32 | ConvertFrom-Json -AsHashtable }
+    $state = @{
+        Counter = 0
+        Policies = [ordered]@{}
+        Groups = [ordered]@{}
+        Locations = [ordered]@{}
+        Writes = [System.Collections.Generic.List[string]]::new()
+        FailNext = $null
+        AfterWrite = $null
+    }
+    foreach ($p in @($Inventory.Policies)) { $h = & $toStore $p; $state.Policies[$h.id] = $h }
+    foreach ($g in @($Inventory.Groups)) { $h = & $toStore $g; $state.Groups[$h.id] = $h }
+    foreach ($l in @($Inventory.NamedLocations)) { $h = & $toStore $l; $state.Locations[$h.id] = $h }
+
+    $responder = {
+        param($Method, $Uri, $Body)
+        $decoded = [uri]::UnescapeDataString($Uri) -replace '^v1\.0/', ''
+        $path = $decoded -replace '\?.*$', ''
+        if ($state.FailNext -and $state.FailNext.Method -eq $Method -and $path -match $state.FailNext.Match -and $state.FailNext.Times -gt 0) {
+            $state.FailNext.Times--
+            throw "Injected failure: $Method $path"
+        }
+        $state.Counter++
+        $newId = '10000000-0000-4000-8000-{0:D12}' -f $state.Counter
+        $store = $null
+        $collection = $null
+        switch -Regex ($path) {
+            '^identity/conditionalAccess/policies(/(?<id>.+))?$' { $store = $state.Policies; $collection = 'policies' }
+            '^identity/conditionalAccess/namedLocations(/(?<id>.+))?$' { $store = $state.Locations; $collection = 'namedLocations' }
+            '^groups(/(?<id>.+))?$' { $store = $state.Groups; $collection = 'groups' }
+        }
+        if ($null -eq $store) { throw "Fake tenant cannot handle $Method $path" }
+        $id = $Matches['id']
+        if ($Method -ne 'GET') { $state.Writes.Add("$Method $collection$(if ($id) { "/$id" })") }
+
+        switch ($Method) {
+            'GET' {
+                if ($id) {
+                    if (-not $store.Contains($id)) { throw "Request_ResourceNotFound: $collection/$id" }
+                    return (& $toStore $store[$id])
+                }
+                $items = @($store.Values)
+                if ($decoded -match "displayName eq '(.+?)'") { $name = $Matches[1] -replace "''", "'"; $items = @($items | Where-Object { $_.displayName -ceq $name }) }
+                return @{ value = @($items | ForEach-Object { & $toStore $_ }) }
+            }
+            'POST' {
+                $item = & $toStore $Body
+                $item['id'] = $newId
+                if ($collection -eq 'policies') { $item['createdDateTime'] = (Get-Date).ToString('o') }
+                $store[$newId] = $item
+                if ($state.AfterWrite) { & $state.AfterWrite $collection $store[$newId] }
+                return (& $toStore $item)
+            }
+            'PATCH' {
+                if (-not $store.Contains($id)) { throw "Request_ResourceNotFound: $collection/$id" }
+                $patch = & $toStore $Body
+                foreach ($key in @($patch.Keys)) {
+                    if ($null -eq $patch[$key]) { $store[$id].Remove($key) } else { $store[$id][$key] = $patch[$key] }
+                }
+                if ($state.AfterWrite) { & $state.AfterWrite $collection $store[$id] }
+                return $null
+            }
+        }
+        throw "Fake tenant cannot handle $Method $path"
+    }.GetNewClosure()
+
+    @{ State = $state; Responder = $responder }
+}

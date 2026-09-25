@@ -346,6 +346,26 @@ portal-added 30-day sign-in frequency and an extra included group, which is why 
 - Binding the **synced** on-premises group into its slot after sync is not automated yet. Rebuild or
   edit the tenant profile, then re-plan.
 
+## Promotion rules (Phase 7)
+
+- `New-NSPConditionalAccessPromotionPlan` is offline and produces a plan in the deployment plan's
+  shape (`PlanKind = Promotion`), so decisions, summaries, and runs reuse the same commands.
+- **Candidates:** only owned policies, and only when the deployment plan would say `NoChange`. What
+  soaked in report-only is exactly what gets enforced.
+- **Blocking gate:** the preflight is re-run as if the policy were already On. An error for that
+  policy (for example `LockoutRisk`) or a disabled breakglass account blocks it.
+- **Warnings, shown to the approver:** other preflight warnings for it; fewer than
+  `-MinimumSoakDays` (default 7) since it was created, modified, or last applied; and report-only
+  sign-in results (`Get-NSPConditionalAccessReportOnlyImpact`), including sign-ins it would have
+  blocked. Missing or unavailable impact data is a warning, not a block.
+- **Impact data:** v1.0 interactive sign-ins, capped by `-MaxSignIns` (newest first, `Truncated` if
+  hit). Needs Entra ID P1 and `AuditLog.Read.All`. The scope was added on 2026-09-25, so each tenant
+  needs `Register-NSPConditionalAccessAppRegistration -Execute` once to top up consent.
+- **Execution:** `VerifyState` (content and state unchanged since the plan), `PatchState` (the body
+  is `{ "state": ... }` only), and `ConfirmState` (re-reads until the new state shows). Ownership is
+  unchanged, because the hash does not include state.
+- `-TargetState ReportOnly` plans a rollback from On, with no gates.
+
 ## Converted-policy follow-ups
 
 These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a decision and its own change:

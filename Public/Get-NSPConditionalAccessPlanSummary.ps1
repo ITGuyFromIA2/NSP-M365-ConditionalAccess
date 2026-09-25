@@ -4,7 +4,9 @@ function Get-NSPConditionalAccessPlanSummary {
         One reviewable row per plan item: action, decision, match, and which fields would change.
     .DESCRIPTION
         Accepts a plan object or the path of a saved plan. Changes lists the canonical fields that
-        differ from the live policy. Details are on the plan item's Differences property.
+        differ from the live policy. Details are on the plan item's Differences property. For a
+        promotion plan, Changes shows the state change and Notes the gate warnings; for a blocked
+        or conflicting item, Notes says why.
     .EXAMPLE
         Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
     #>
@@ -25,8 +27,11 @@ function Get-NSPConditionalAccessPlanSummary {
             Decision = $item.Decision
             Target = if ($item.DisplayName) { $item.DisplayName } else { $item.ItemId }
             Match = $match
-            Changes = (@($item.Differences | ForEach-Object { $_.Field }) -join ', ')
+            Changes = if ($item.Kind -eq 'Promotion' -and $item.Action -eq 'PromoteState') { "state: $($item.LiveState) -> $($item.DesiredBody.state)" }
+            else { (@($item.Differences | ForEach-Object { $_.Field }) -join ', ') }
             DependsOn = (@($item.DependsOn) -join ', ')
+            # Why an item cannot run, and anything an approver should weigh first.
+            Notes = (@(@($item.Warnings | Where-Object { $_ }) + @(if ($item.Action -in 'PromotionBlocked', 'Conflict', 'BlockedPrerequisite') { $item.Reason })) -join ' | ')
         }
     }
 }

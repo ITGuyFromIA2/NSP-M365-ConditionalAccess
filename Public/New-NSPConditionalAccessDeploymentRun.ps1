@@ -61,6 +61,7 @@ function New-NSPConditionalAccessDeploymentRun {
                     DesiredHash = $item.DesiredHash
                     LiveObjectId = $item.LiveObjectId
                     LiveHash = $item.LiveHash
+                    LiveState = $item.LiveState
                     ObjectId = $item.LiveObjectId
                     Result = 'Pending'
                     Notes = @()

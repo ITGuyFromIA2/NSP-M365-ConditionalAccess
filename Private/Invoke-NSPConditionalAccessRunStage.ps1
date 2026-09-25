@@ -109,6 +109,7 @@ function Invoke-NSPConditionalAccessRunStage {
     }
 
     $desiredName = Get-Value $Item.DesiredBody 'displayName'
+    $desiredState = Get-Value $Item.DesiredBody 'state'
     $isPolicy = $Item.Kind -eq 'Policy'
 
     switch ($Stage) {
@@ -222,6 +223,47 @@ function Invoke-NSPConditionalAccessRunStage {
                 return "Applied, with differences to review$($waited): $($notes -join ' ')"
             }
             return "Read back$($waited): matches the definition."
+        }
+        'VerifyState' {
+            $live = Get-LivePolicy $Item.LiveObjectId
+            if (-not $live) { throw "Policy $($Item.LiveObjectId) no longer exists. Re-plan." }
+            if ((Get-PolicyHash $live) -ne $Item.LiveHash) {
+                throw "Policy '$(Get-Value $live 'displayName')' changed since the promotion plan. Nothing was written. Re-inventory and plan again, so the new content soaks first."
+            }
+            $state = Get-Value $live 'state'
+            if ($state -eq $desiredState) {
+                Add-ItemValue AlreadyApplied $true
+                return "Already $desiredState; no update needed."
+            }
+            if ($state -ne $Item.LiveState) { throw "Policy state is $state; the plan expected $($Item.LiveState). Re-plan." }
+            return "Live policy is unchanged and $state."
+        }
+        'PatchState' {
+            if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Skipped: already applied.' }
+            Invoke-NSPGraphRequest -Method PATCH -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" -Body @{ state = $desiredState } | Out-Null
+            return "Set $($Item.LiveObjectId) to $desiredState."
+        }
+        'ConfirmState' {
+            # Same propagation lag as ConfirmApplied: re-read before concluding.
+            $delays = @(2, 4, 8, 15, 30)
+            if ($null -ne $script:ConfirmAppliedDelaySeconds) { $delays = @($script:ConfirmAppliedDelaySeconds) }
+            $attempt = 0
+            while ($true) {
+                $live = Get-LivePolicy $Item.LiveObjectId
+                if (($live -and (Get-Value $live 'state') -eq $desiredState) -or $attempt -ge $delays.Count) { break }
+                Start-Sleep -Seconds $delays[$attempt]
+                $attempt++
+            }
+            if (-not $live) { throw "Policy $($Item.LiveObjectId) could not be read back." }
+            $notes = [System.Collections.Generic.List[string]]::new()
+            if ((Get-Value $live 'state') -ne $desiredState) { $notes.Add("State reads $(Get-Value $live 'state'), expected $desiredState. It may not have propagated yet; re-inventory to check.") }
+            if ((Get-PolicyHash $live) -ne $Item.LiveHash) { $notes.Add('The policy content changed during promotion. Re-plan and review.') }
+            if ($notes.Count) {
+                Add-ItemValue Result 'NeedsReview'
+                Add-ItemValue Notes @(@($Item.Notes) + $notes)
+                return "Promoted, with differences to review: $($notes -join ' ')"
+            }
+            return "Read back: $desiredState$(if ($attempt) { " after $attempt re-read(s)" })."
         }
         'RecordOwnership' {
             Write-NSPConditionalAccessOwnership -TenantId $Run.TenantId -DefinitionId $Item.DefinitionId -ObjectId $Item.ObjectId `

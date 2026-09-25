@@ -24,5 +24,6 @@ function Get-NSPConditionalAccessGraphScopes {
         'User.Read.All'                        # resolve breakglass and named users
         'RoleManagement.Read.Directory'        # resolve directory role templates
         'Organization.Read.All'                # tenant identity and onPremisesSyncEnabled
+        'AuditLog.Read.All'                    # report-only sign-in results before promotion (needs Entra ID P1)
     )
 }

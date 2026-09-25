@@ -366,6 +366,31 @@ portal-added 30-day sign-in frequency and an extra included group, which is why 
   unchanged, because the hash does not include state.
 - `-TargetState ReportOnly` plans a rollback from On, with no gates.
 
+## Coverage rules (Phase 7, replaces NSP-ConditionalAccessChecks)
+
+Decided on 2026-09-25. **Adding a user to MFACatchAll restricts their access**, like
+RestrictExternal, so every add is a reviewed or rail-guarded write.
+
+- **Coverage groups:** EnableMFA, RestrictExternal, and MFACatchAll (every group in each slot, with
+  transitive membership). A user in none of them is uncovered.
+- **Cloud side (Graph):** enabled cloud-only users go to the MFACatchAll slot's cloud-only group
+  (`_azure`). Guests are skipped unless the profile's Coverage settings say `IncludeGuests`.
+- **ActiveDirectory side:** enabled AD users, minus members of the exempt group (default
+  `Group-MFAExempt`: on-premises accounts that are not synced), go to the on-premises MFACatchAll.
+  Groups are found by the synced group's SID from Graph, or by the profile's name when there is
+  no Graph session (for example on a DC). Hybrid tenants run both sides by default. When the AD
+  side does not run, synced users the cloud side finds uncovered are planned as on-premises adds.
+- **Never evaluated:** profile breakglass and service accounts, and directory-sync accounts
+  (`MSOL_*`, `AAD_*`, `Sync_*`).
+- **Rails:** a group or user list that cannot be read is an error on that side, never treated as
+  empty. The whole plan is held (`CoverageHeld`) when a side was not evaluated, or when adds exceed
+  `MaxAdds` (25) or `MaxAddsPercent` (20%) of evaluated users. `-AllowLargeChange` lifts only the
+  size rail, and only interactively.
+- **Execution:** `AddCloudMember` re-checks the user just before writing (enabled, and still in no
+  coverage group, via `checkMemberGroups`). Otherwise the item is `Skipped`. `AddOnPremMember` adds
+  directly when the host has the ActiveDirectory module (the approval covers it). Otherwise it adds
+  one line per user to a single generated script for the run.
+
 ## Converted-policy follow-ups
 
 These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a decision and its own change:

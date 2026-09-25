@@ -12,7 +12,9 @@ function Invoke-NSPConditionalAccessDeploymentRun {
           - every stage transition is saved to the journal immediately;
           - the first failure stops the run with the item and stage named. Fix the cause and
             run again: it resumes at the failed stage;
-          - items already Succeeded, NeedsReview, or OperatorActionRequired are not repeated.
+          - items already Succeeded, Skipped, NeedsReview, or OperatorActionRequired are not repeated.
+            Skipped means a re-check just before writing found nothing to do (for example, a user
+            since disabled or covered).
 
         Run status afterwards: Completed, CompletedWithReview (Graph stored something other than
         planned; see the item Notes), OperatorActionRequired (an on-premises script to run),
@@ -32,7 +34,7 @@ function Invoke-NSPConditionalAccessDeploymentRun {
     $journal = Get-Content -LiteralPath $Run -Raw | ConvertFrom-Json
     if (-not $journal.RunId) { throw "$Run is not a run journal." }
     $journal.Path = (Resolve-Path -LiteralPath $Run).Path
-    $done = @('Succeeded', 'NeedsReview', 'OperatorActionRequired')
+    $done = @('Succeeded', 'Skipped', 'NeedsReview', 'OperatorActionRequired')
 
     if (-not $Execute) {
         return $journal.Items | Where-Object { $_.Result -notin $done } | ForEach-Object {
@@ -79,7 +81,7 @@ function Invoke-NSPConditionalAccessDeploymentRun {
                 throw "Run stopped: $($item.ItemId) failed at $($stage.Name): $_ Fix the cause and run again to resume from this stage."
             }
         }
-        if ($item.Result -notin 'NeedsReview', 'OperatorActionRequired') { $item.Result = 'Succeeded' }
+        if ($item.Result -notin 'Skipped', 'NeedsReview', 'OperatorActionRequired') { $item.Result = 'Succeeded' }
         Save-Journal
     }
 

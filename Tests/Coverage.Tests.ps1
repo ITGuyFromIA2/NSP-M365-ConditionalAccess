@@ -1,0 +1,266 @@
+# Coverage: users in no coverage group, found on the cloud and AD sides, planned per user behind
+# size rails, and added to MFACatchAll by the executor. Synthetic hybrid tenant; AD is replaced.
+
+BeforeAll {
+    $repoRoot = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $repoRoot 'NSP.M365.ConditionalAccess.psd1') -Force -ErrorAction Stop
+    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph }
+    $script:tenantId = '00000000-0000-4000-8000-00000000c0de'
+
+    function Get-TestProfilePath {
+        param([string]$Root, [switch]$NoCloudCatchAll)
+        $catchAll = if ($NoCloudCatchAll) { @('g-catch') } else { @('g-catch', 'g-catch-az') }
+        $tenantProfile = [ordered]@{
+            SchemaVersion = 1; TenantId = $script:tenantId; TenantDomain = 'contoso.example'; Hybrid = $true
+            BreakGlass = @{ Ids = @('u-bg'); Labels = @('Breakglass') }
+            ServiceAccounts = @{ Ids = @('u-svc'); Labels = @('Service') }
+            Groups = [ordered]@{
+                EnableMFA = @{ Ids = @('g-mfa'); Labels = @('Group-EnableO365MFA'); Missing = $false; DefaultName = 'Group-EnableO365MFA' }
+                RestrictExternal = @{ Ids = @('g-res'); Labels = @('Group-RestrictExternalAccess'); Missing = $false; DefaultName = 'Group-RestrictExternalAccess' }
+                MFACatchAll = @{ Ids = $catchAll; Labels = @('Group-MFACatchAll'); Missing = $false; DefaultName = 'Group-MFACatchAll' }
+                ExternalRegistration = @{ Ids = @(); Labels = @(); Missing = $true; DefaultName = 'Group-EnableExternalRegistration' }
+            }
+            # A seven-user tenant: the percentage rail would hold every plan, so only the count rail applies here.
+            Coverage = @{ MaxAddsPercent = 100 }
+        }
+        $path = Join-Path $Root "Config\Local\TenantProfiles\$($script:tenantId).json"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        $tenantProfile | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path -Encoding UTF8
+        $path
+    }
+
+    function Get-FakeDirectory {
+        # Users and groups as Graph returns them, answering the handful of requests coverage makes.
+        $state = @{
+            Groups = @{
+                'g-mfa' = @{ id = 'g-mfa'; displayName = 'Group-EnableO365MFA'; onPremisesSyncEnabled = $true; onPremisesSecurityIdentifier = 'S-1-5-21-1-1001'; onPremisesSamAccountName = 'Group-EnableO365MFA'; members = @('u-sync2') }
+                'g-res' = @{ id = 'g-res'; displayName = 'Group-RestrictExternalAccess'; onPremisesSyncEnabled = $true; onPremisesSecurityIdentifier = 'S-1-5-21-1-1002'; onPremisesSamAccountName = 'Group-RestrictExternalAccess'; members = @('u-cloud2') }
+                'g-catch' = @{ id = 'g-catch'; displayName = 'Group-MFACatchAll'; onPremisesSyncEnabled = $true; onPremisesSecurityIdentifier = 'S-1-5-21-1-1003'; onPremisesSamAccountName = 'Group-MFACatchAll'; members = @() }
+                'g-catch-az' = @{ id = 'g-catch-az'; displayName = 'Group-MFACatchAll_azure'; onPremisesSyncEnabled = $null; members = @() }
+            }
+            Users = @(
+                @{ id = 'u-bg'; userPrincipalName = 'breakglass@contoso.example'; displayName = 'Breakglass'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-svc'; userPrincipalName = 'svc-scan@contoso.example'; displayName = 'Service'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-cloud1'; userPrincipalName = 'cloud1@contoso.example'; displayName = 'Cloud One'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-cloud2'; userPrincipalName = 'cloud2@contoso.example'; displayName = 'Cloud Two'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-sync1'; userPrincipalName = 'jsmith@contoso.example'; displayName = 'J Smith'; onPremisesSyncEnabled = $true; onPremisesSamAccountName = 'jsmith'; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-sync2'; userPrincipalName = 'alice@contoso.example'; displayName = 'Alice'; onPremisesSyncEnabled = $true; onPremisesSamAccountName = 'alice'; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-syncacct'; userPrincipalName = 'Sync_DC01_abc@contoso.example'; displayName = 'On-Premises Directory Synchronization Service Account'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-guest'; userPrincipalName = 'partner_ext#EXT#@contoso.example'; displayName = 'Partner'; onPremisesSyncEnabled = $null; userType = 'Guest'; accountEnabled = $true }
+            )
+            Writes = [System.Collections.Generic.List[string]]::new()
+            FailMembersOf = $null
+        }
+        $responder = {
+            param($Method, $Uri, $Body)
+            $path = [uri]::UnescapeDataString($Uri) -replace '^v1\.0/', ''
+            if ($Method -eq 'POST' -and $path -match '^groups/(?<g>[^/]+)/members/\$ref$') {
+                $userId = ($Body['@odata.id'] -split '/')[-1]
+                $state.Writes.Add("add $userId -> $($Matches.g)")
+                if ($state.Groups[$Matches.g].members -contains $userId) { throw 'One or more added object references already exist for the following modified properties: members.' }
+                $state.Groups[$Matches.g].members = @($state.Groups[$Matches.g].members) + $userId
+                return $null
+            }
+            if ($Method -eq 'POST' -and $path -match '^users/(?<u>[^/]+)/checkMemberGroups$') {
+                return @{ value = @($Body.groupIds | Where-Object { $state.Groups[$_].members -contains $Matches.u }) }
+            }
+            if ($path -match '^groups/(?<g>[^/?]+)/transitiveMembers/microsoft\.graph\.user') {
+                if ($state.FailMembersOf -eq $Matches.g) { throw 'Request_ResourceNotFound' }
+                return @{ value = @($state.Groups[$Matches.g].members | ForEach-Object { @{ id = $_ } }) }
+            }
+            if ($path -match '^groups/(?<g>[^/?]+)\?') { $group = $state.Groups[$Matches.g].Clone(); $group.Remove('members'); return $group }
+            if ($path -match '^users/(?<u>[^/?]+)\?') {
+                $user = @($state.Users | Where-Object { $_.id -eq $Matches.u })[0]
+                if (-not $user) { throw 'Request_ResourceNotFound' }
+                return $user
+            }
+            if ($path -match '^users\?') {
+                $users = @($state.Users | Where-Object { $_.accountEnabled })
+                if ($path -match "userType eq 'Member'") { $users = @($users | Where-Object { $_.userType -eq 'Member' }) }
+                return @{ value = $users }
+            }
+            throw "Fake directory cannot handle $Method $path"
+        }.GetNewClosure()
+        Set-NSPGraphTransport -Name Fake -Responder $responder
+        $state
+    }
+
+    function Get-AdData {
+        # What Get-NSPConditionalAccessAdCoverageData returns for the synthetic domain.
+        [pscustomobject]@{
+            Users = @(
+                [pscustomobject]@{ ObjectGuid = 'guid-jsmith'; SamAccountName = 'jsmith'; UserPrincipalName = 'jsmith@contoso.example'; DisplayName = 'J Smith' }
+                [pscustomobject]@{ ObjectGuid = 'guid-alice'; SamAccountName = 'alice'; UserPrincipalName = 'alice@contoso.example'; DisplayName = 'Alice' }
+                [pscustomobject]@{ ObjectGuid = 'guid-bob'; SamAccountName = 'bob'; UserPrincipalName = 'bob@contoso.example'; DisplayName = 'Bob' }
+                [pscustomobject]@{ ObjectGuid = 'guid-kiosk'; SamAccountName = 'kiosk01'; UserPrincipalName = $null; DisplayName = 'Kiosk (not synced)' }
+                [pscustomobject]@{ ObjectGuid = 'guid-msol'; SamAccountName = 'MSOL_0a1b2c'; UserPrincipalName = $null; DisplayName = 'Entra Connect' }
+                [pscustomobject]@{ ObjectGuid = 'guid-svc'; SamAccountName = 'svc-scan'; UserPrincipalName = 'svc-scan@contoso.example'; DisplayName = 'Scanner' }
+            )
+            Groups = @{
+                EnableMFA = [pscustomobject]@{ Identity = 'S-1-5-21-1-1001'; Name = 'Group-EnableO365MFA'; Members = @('guid-alice') }
+                RestrictExternal = [pscustomobject]@{ Identity = 'S-1-5-21-1-1002'; Name = 'Group-RestrictExternalAccess'; Members = @() }
+                MFACatchAll = [pscustomobject]@{ Identity = 'S-1-5-21-1-1003'; Name = 'Group-MFACatchAll'; Members = @() }
+            }
+            Exempt = @('guid-kiosk')
+            Errors = @()
+        }
+    }
+}
+
+AfterAll { Set-NSPGraphTransport -Name MgGraphRequest }
+
+Describe 'Get-NSPConditionalAccessCoverage' {
+    BeforeEach {
+        Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessAdCoverageData { Get-AdData } -ModuleName NSP.M365.ConditionalAccess
+        $script:directory = Get-FakeDirectory
+        $script:profilePath = Get-TestProfilePath (Join-Path $TestDrive ([guid]::NewGuid()))
+    }
+
+    It 'finds uncovered cloud-only users, skipping breakglass, service, sync accounts, and guests' {
+        $cloud = (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud).Cloud
+        $cloud.Evaluated | Should -BeTrue
+        @($cloud.Uncovered | ForEach-Object UserPrincipalName) | Should -Be @('cloud1@contoso.example')
+        @($cloud.SyncedUncovered | ForEach-Object SamAccountName) | Should -Be @('jsmith')
+        $cloud.TargetGroup.Id | Should -Be 'g-catch-az'
+        $cloud.OnPremTargetGroup.Identity | Should -Be 'S-1-5-21-1-1003'
+        @($cloud.CoverageGroupIds) | Should -Be @('g-mfa', 'g-res', 'g-catch', 'g-catch-az')
+    }
+
+    It 'includes guests only when the profile says so' {
+        Set-NSPConditionalAccessCoverageSetting -TenantProfile $script:profilePath -IncludeGuests $true -Confirm:$false | Out-Null
+        @((Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud).Cloud.Uncovered | ForEach-Object UserPrincipalName) |
+            Should -Be @('cloud1@contoso.example', 'partner_ext#EXT#@contoso.example')
+    }
+
+    It 'treats an unreadable coverage group as an error, never as empty' {
+        $script:directory.FailMembersOf = 'g-res'
+        $cloud = (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud).Cloud
+        $cloud.Evaluated | Should -BeFalse
+        $cloud.Errors | Should -Match 'Group-RestrictExternalAccess'
+    }
+
+    It 'checks AD users against the on-premises groups by SID, honoring the exempt group and skipping sync and excluded accounts' {
+        $ad = (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath).ActiveDirectory
+        $ad.Evaluated | Should -BeTrue
+        @($ad.Uncovered | ForEach-Object SamAccountName) | Should -Be @('jsmith', 'bob')
+        $ad.SkippedSyncAccounts | Should -Be @('MSOL_0a1b2c')
+        $ad.TargetGroup.Identity | Should -Be 'S-1-5-21-1-1003'
+        Should -Invoke Get-NSPConditionalAccessAdCoverageData -ModuleName NSP.M365.ConditionalAccess -ParameterFilter {
+            $CoverageGroups['EnableMFA'] -eq 'S-1-5-21-1-1001' -and $CoverageGroups['MFACatchAll'] -eq 'S-1-5-21-1-1003' -and $ExemptGroup -eq 'Group-MFAExempt'
+        }
+    }
+
+    It 'runs the AD side without a Graph session, using the profile group names' {
+        Mock Assert-NSPConditionalAccessSession { throw 'No Graph session.' } -ModuleName NSP.M365.ConditionalAccess
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side ActiveDirectory
+        $coverage.Cloud | Should -BeNullOrEmpty
+        $coverage.ActiveDirectory.Evaluated | Should -BeTrue
+        Should -Invoke Get-NSPConditionalAccessAdCoverageData -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $CoverageGroups['MFACatchAll'] -eq 'Group-MFACatchAll' }
+    }
+
+    It 'reports an AD side that cannot run instead of throwing' {
+        Mock Get-NSPConditionalAccessAdCoverageData { throw 'The ActiveDirectory module is not available on this host.' } -ModuleName NSP.M365.ConditionalAccess
+        $ad = (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath).ActiveDirectory
+        $ad.Evaluated | Should -BeFalse
+        $ad.Errors | Should -Match 'not available'
+    }
+}
+
+Describe 'New-NSPConditionalAccessCoveragePlan' {
+    BeforeEach {
+        Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessAdCoverageData { Get-AdData } -ModuleName NSP.M365.ConditionalAccess
+        $script:directory = Get-FakeDirectory
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:profilePath = Get-TestProfilePath $script:root
+    }
+
+    It 'proposes one pending add per user: cloud-only to the _azure group, AD users on-premises' {
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath)
+        $plan.PlanKind | Should -Be 'Coverage'
+        @($plan.Items | ForEach-Object { "$($_.ItemId)=$($_.Action)/$($_.Decision)" }) | Should -Be @(
+            'cloud:cloud1@contoso.example=AddCloudMember/Pending', 'onprem:jsmith=AddOnPremMember/Pending', 'onprem:bob=AddOnPremMember/Pending')
+        $plan.Items[1].DesiredBody.groupIdentity | Should -Be 'S-1-5-21-1-1003'
+    }
+
+    It 'covers synced users from the cloud view when the AD side was not run' {
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud)
+        $onPrem = @($plan.Items | Where-Object Action -eq 'AddOnPremMember')
+        @($onPrem | ForEach-Object ItemId) | Should -Be @('onprem:jsmith')
+        $onPrem[0].DesiredBody.groupIdentity | Should -Be 'S-1-5-21-1-1003'
+    }
+
+    It 'holds every item when adds exceed the size rail, unless -AllowLargeChange' {
+        Set-NSPConditionalAccessCoverageSetting -TenantProfile $script:profilePath -MaxAdds 2 -Confirm:$false | Out-Null
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath
+        $held = New-NSPConditionalAccessCoveragePlan -Coverage $coverage
+        @($held.Items | Where-Object Decision -eq 'Pending').Count | Should -Be 0
+        @($held.Items | ForEach-Object Action | Sort-Object -Unique) | Should -Be @('CoverageHeld')
+        $held.Held | Should -Match 'over the rail'
+        (Get-NSPConditionalAccessPlanSummary -Plan $held)[0].Notes | Should -Match 'over the rail'
+        @((New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange).Items | Where-Object Decision -eq 'Pending').Count | Should -Be 3
+    }
+
+    It 'holds everything when a side could not be evaluated, even with -AllowLargeChange' {
+        $script:directory.FailMembersOf = 'g-mfa'
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath) -AllowLargeChange
+        @($plan.Items | Where-Object Decision -eq 'Pending').Count | Should -Be 0
+        $plan.Held | Should -Match 'Cloud side could not be evaluated'
+    }
+
+    It 'holds cloud adds when MFACatchAll has no cloud-only group' {
+        $path = Get-TestProfilePath (Join-Path $TestDrive ([guid]::NewGuid())) -NoCloudCatchAll
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $path -Side Cloud)
+        $plan.Held | Should -Match '_azure companion'
+    }
+}
+
+Describe 'Running a coverage plan' {
+    BeforeEach {
+        Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessAdCoverageData { Get-AdData } -ModuleName NSP.M365.ConditionalAccess
+        Mock Test-NSPConditionalAccessAdModule { $false } -ModuleName NSP.M365.ConditionalAccess
+        $script:directory = Get-FakeDirectory
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:profilePath = Get-TestProfilePath $script:root
+        function Get-ApprovedCoverageRun {
+            $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -ConfigRoot $script:root) -Save -ConfigRoot $script:root
+            Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'cloud:*', 'onprem:*' -Decision Approve -Confirm:$false | Out-Null
+            New-NSPConditionalAccessDeploymentRun -Plan $plan.Path -TenantProfile $script:profilePath -ConfigRoot $script:root
+        }
+    }
+
+    It 'adds cloud users through Graph and collects on-premises adds in one script when AD is not on this host' {
+        $run = Get-ApprovedCoverageRun
+        $summary = @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $script:root)
+        @($summary | ForEach-Object { "$($_.ItemId)=$($_.Result)" }) | Should -Be @(
+            'cloud:cloud1@contoso.example=Succeeded', 'onprem:jsmith=OperatorActionRequired', 'onprem:bob=OperatorActionRequired')
+        @($script:directory.Writes) | Should -Be @('add u-cloud1 -> g-catch-az')
+        $script = Get-ChildItem -Path (Split-Path -Parent $run.Path) -Recurse -Filter 'Add-MFACatchAllMembers.ps1'
+        @(Get-Content $script.FullName | Where-Object { $_ -like 'Add-ADGroupMember*' }) | Should -Be @(
+            "Add-ADGroupMember -Identity 'S-1-5-21-1-1003' -Members 'guid-jsmith'   # jsmith",
+            "Add-ADGroupMember -Identity 'S-1-5-21-1-1003' -Members 'guid-bob'   # bob")
+    }
+
+    It 'adds on-premises users directly when this host has the ActiveDirectory module' {
+        Mock Test-NSPConditionalAccessAdModule { $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Add-NSPConditionalAccessAdGroupMember { 'Added' } -ModuleName NSP.M365.ConditionalAccess
+        $run = Get-ApprovedCoverageRun
+        $summary = @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $script:root)
+        @($summary | Where-Object Result -ne 'Succeeded').Count | Should -Be 0
+        Should -Invoke Add-NSPConditionalAccessAdGroupMember -Times 2 -Exactly -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $GroupIdentity -eq 'S-1-5-21-1-1003' }
+    }
+
+    It 'skips a user who was disabled or covered after the plan was made' {
+        $run = Get-ApprovedCoverageRun
+        ($script:directory.Users | Where-Object id -eq 'u-cloud1').accountEnabled = $false
+        @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $script:root)[0].Result | Should -Be 'Skipped'
+        $script:directory.Writes.Count | Should -Be 0
+
+        ($script:directory.Users | Where-Object id -eq 'u-cloud1').accountEnabled = $true
+        $run = Get-ApprovedCoverageRun
+        $script:directory.Groups['g-res'].members = @('u-cloud2', 'u-cloud1')
+        @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $script:root)[0].Result | Should -Be 'Skipped'
+    }
+}

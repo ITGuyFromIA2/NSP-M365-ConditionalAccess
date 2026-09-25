@@ -31,8 +31,9 @@ function Get-ModuleSourceFile {
 }
 
 Write-Host "`n=== Client-data gate ===" -ForegroundColor Cyan
-# Report locations only, never the matched value.
-$privateMarker = '(?i)\\\\[a-z0-9._-]+\\[a-z0-9$._-]+|[a-z0-9._%+-]+@(?!odata\.)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}'
+# Report locations only, never the matched value. Addresses in the reserved (RFC 2606) domains
+# .example, .test, and .invalid are synthetic by definition and allowed in tests.
+$privateMarker = '(?i)\\\\[a-z0-9._-]+\\[a-z0-9$._-]+|[a-z0-9._%+-]+@(?!odata\.)(?![a-z0-9.-]*\.(example|test|invalid)\b)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}'
 $hits = foreach ($file in Get-ModuleSourceFile) {
     Select-String -LiteralPath $file.FullName -Pattern $privateMarker |
         ForEach-Object { "$($file.FullName.Substring($repoRoot.Length + 1)):$($_.LineNumber)" }

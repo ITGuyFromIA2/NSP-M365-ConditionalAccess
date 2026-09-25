@@ -12,6 +12,8 @@ function Get-FakeConditionalAccessTenant {
         Groups = [ordered]@{}
         Locations = [ordered]@{}
         Writes = [System.Collections.Generic.List[string]]::new()
+        # Each write body as the real transport serializes it, so tests can check the wire shape.
+        Bodies = [System.Collections.Generic.List[string]]::new()
         FailNext = $null
         AfterWrite = $null
     }
@@ -38,7 +40,10 @@ function Get-FakeConditionalAccessTenant {
         }
         if ($null -eq $store) { throw "Fake tenant cannot handle $Method $path" }
         $id = $Matches['id']
-        if ($Method -ne 'GET') { $state.Writes.Add("$Method $collection$(if ($id) { "/$id" })") }
+        if ($Method -ne 'GET') {
+            $state.Writes.Add("$Method $collection$(if ($id) { "/$id" })")
+            $state.Bodies.Add((ConvertTo-Json -InputObject $Body -Depth 32 -Compress))
+        }
 
         switch ($Method) {
             'GET' {

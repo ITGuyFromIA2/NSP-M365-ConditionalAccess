@@ -108,6 +108,17 @@ Describe 'Invoke-NSPConditionalAccessDeploymentRun' {
             $admin.conditions.clientAppTypes | Should -Be @('all')
         }
 
+        It 'sends every list field as a JSON array, never a bare string or null' {
+            # Graph rejects "includeApplications":"All" and "excludeGroups":null with error 1007.
+            $listFields = 'includeUsers|excludeUsers|includeGroups|excludeGroups|includeRoles|excludeRoles|includeApplications|excludeApplications|includeUserActions|includePlatforms|excludePlatforms|includeLocations|excludeLocations|clientAppTypes|signInRiskLevels|builtInControls'
+            $policyBodies = @(for ($i = 0; $i -lt $script:s.Fake.Writes.Count; $i++) { if ($script:s.Fake.Writes[$i] -match 'policies') { $script:s.Fake.Bodies[$i] } })
+            $policyBodies.Count | Should -Be 3
+            foreach ($body in $policyBodies) {
+                [regex]::Matches($body, "`"($listFields)`":\[").Count | Should -BeGreaterThan 0
+                $body | Should -Not -Match "`"($listFields)`":[^\[]"
+            }
+        }
+
         It 'records ownership with the hash Graph stored, and binds the new group into the profile' {
             $ownership = Get-Content (Join-Path $script:s.Root ".nsp-conditionalaccess\ownership\$($script:tenantId).json") -Raw | ConvertFrom-Json
             @($ownership.Policies.PSObject.Properties.Name | Sort-Object) | Should -Be @('NSP-ADMIN-MFA-01', 'NSP-BASE-BLOCK-01', 'NSP-BASE-GEO-01')

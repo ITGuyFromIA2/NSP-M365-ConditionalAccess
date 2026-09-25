@@ -60,6 +60,8 @@ function Invoke-NSPConditionalAccessRunStage {
     }
     function Get-WriteBody {
         # Every managed field explicit; for PATCH, sections the definition does not use are nulled.
+        # List fields are assigned directly, never through `= if {...}`: a statement's output is
+        # unrolled, so @('All') would be sent as "All" and @() as null. Graph rejects both (1007).
         param([switch]$ForPatch)
         $desired = ConvertTo-Hashtable $Item.DesiredBody
         $conditions = if ($desired.Contains('conditions')) { $desired['conditions'] } else { [ordered]@{} }
@@ -73,7 +75,10 @@ function Invoke-NSPConditionalAccessRunStage {
         foreach ($section in $shape.Keys) {
             if ($conditions.Contains($section) -and $conditions[$section]) {
                 $block = [ordered]@{}
-                foreach ($key in $shape[$section]) { $block[$key] = if ($conditions[$section].Contains($key)) { @($conditions[$section][$key]) } else { @() } }
+                foreach ($key in $shape[$section]) {
+                    $block[$key] = @()
+                    if ($conditions[$section].Contains($key)) { $block[$key] = @($conditions[$section][$key]) }
+                }
                 $out[$section] = $block
             } elseif ($section -in 'users', 'applications') {
                 $block = [ordered]@{}
@@ -83,8 +88,10 @@ function Invoke-NSPConditionalAccessRunStage {
                 $out[$section] = $null
             }
         }
-        $out['clientAppTypes'] = if ($conditions.Contains('clientAppTypes')) { @($conditions['clientAppTypes']) } else { @('all') }
-        $out['signInRiskLevels'] = if ($conditions.Contains('signInRiskLevels')) { @($conditions['signInRiskLevels']) } else { @() }
+        $out['clientAppTypes'] = @('all')
+        if ($conditions.Contains('clientAppTypes')) { $out['clientAppTypes'] = @($conditions['clientAppTypes']) }
+        $out['signInRiskLevels'] = @()
+        if ($conditions.Contains('signInRiskLevels')) { $out['signInRiskLevels'] = @($conditions['signInRiskLevels']) }
         if ($ForPatch) { $out['devices'] = $null }
 
         $body = [ordered]@{ displayName = $desired['displayName'] }

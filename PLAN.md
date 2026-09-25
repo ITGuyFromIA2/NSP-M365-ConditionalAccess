@@ -279,6 +279,17 @@ hybrid, so the on-prem group / `_azure` / sync flow can be tested there. Design 
 - With this profile, 4 of the 11 definitions resolve. The other 7 wait on the two missing group slots or
   on Apple Business Manager. That's the input for Phase 4's `BlockedPrerequisite` and prerequisite actions.
 
+### First live execution (2026-09-25)
+
+- **The first write failed safely.** The create for `NSP-ADMIN-MFA-01` got a 400 with error 1007 ("does
+  not match the schema"). The executor built list fields with `$x = if (...) { @(...) }`, so PowerShell
+  unrolled them: `@('All')` went out as `"All"` and `@()` as `null`. The run stopped at that stage, so
+  nothing was written. The in-memory fake accepted both shapes, which is why the tests missed it. Now
+  the fake keeps each body as serialized JSON, and a test requires every list field to be a JSON array.
+- An extra sign-in prompt appeared at the first inventory after `Connect-NSPConditionalAccessGraph`.
+  The inventory path never calls `Connect-MgGraph`, so the prompt came from the SDK's own token
+  acquisition. If it keeps happening, note it here.
+
 ## Planning rules (Phase 4, settled from the dev-tenant data)
 
 - **Canonical form.** Live policies and resolved bodies both reduce to flat, sorted `path = value`

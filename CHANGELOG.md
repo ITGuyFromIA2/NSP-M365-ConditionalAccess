@@ -25,5 +25,7 @@
 - Execution: `New-`/`Invoke-NSPConditionalAccessDeploymentRun`, `Get-NSPConditionalAccessRunSummary`
   (staged, journaled, resumable; verify-before-write, idempotent creates, read-back ownership),
   and `Test-NSPConditionalAccessBackendParity`. First live-run checklist in `docs/FirstLiveRun.md`.
+- Fix: executor write bodies sent one-item lists as bare strings and empty lists as null, which
+  Graph rejects (error 1007). Found by the first live run; now covered by a wire-shape test.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

@@ -4,6 +4,7 @@
     Version = 1
     Description = 'Blocks Apple Business Manager and Intune enrollment for everyone except members of the EnableMFA and MFACatchAll groups.'
     Notes = 'Converted from Legacy/Policies/Intune_DefaultBLOCKEnrollment.ps1 (legacy description: "attempt at setting default of block").'
+    LegacyNames = @('Intune - Default BLOCK Enrollment')
     DefaultState = 'reportOnly'
 
     Users = @{

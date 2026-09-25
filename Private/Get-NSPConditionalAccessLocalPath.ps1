@@ -6,7 +6,7 @@ function Get-NSPConditionalAccessLocalPath {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][ValidateSet('AppRegistrations', 'TenantProfiles', 'Inventory')][string]$Kind,
+        [Parameter(Mandatory)][ValidateSet('AppRegistrations', 'TenantProfiles', 'Inventory', 'Plans', 'Ownership')][string]$Kind,
         [string]$ConfigRoot
     )
 
@@ -15,5 +15,7 @@ function Get-NSPConditionalAccessLocalPath {
         'AppRegistrations' { Join-Path $root 'Config\Local\AppRegistrations' }
         'TenantProfiles' { Join-Path $root 'Config\Local\TenantProfiles' }
         'Inventory' { Join-Path $root '.nsp-conditionalaccess\inventory' }
+        'Plans' { Join-Path $root '.nsp-conditionalaccess\plans' }
+        'Ownership' { Join-Path $root '.nsp-conditionalaccess\ownership' }
     }
 }

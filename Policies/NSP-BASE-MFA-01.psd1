@@ -4,6 +4,7 @@
     Version = 1
     Description = 'Members of the EnableMFA group must complete MFA when signing in from outside trusted locations.'
     Notes = 'Converted from Legacy/Policies/BASE_RequireMFA_NonTrustedLocations.ps1.'
+    LegacyNames = @('Require MFA from non-trusted locations')
     DefaultState = 'reportOnly'
 
     Users = @{

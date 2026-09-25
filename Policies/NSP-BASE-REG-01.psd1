@@ -4,6 +4,7 @@
     Version = 1
     Description = 'Security-information registration requires MFA outside trusted locations, so first-time registration must happen on the trusted network. Members of the ExternalRegistration group are exempt.'
     Notes = 'Converted from Legacy/Policies/BASE_RegisterSecurityInfo_OnlyTrusted.ps1.'
+    LegacyNames = @('Register Security Information - ONLY trusted locations')
     DefaultState = 'reportOnly'
 
     Users = @{

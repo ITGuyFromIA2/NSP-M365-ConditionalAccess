@@ -217,7 +217,7 @@ saved-answers screen.
 | 1 | Module skeleton: manifest, loader, `tools/Test-Repo.ps1`, analyzer settings, Pester module tests, docs | **Done** |
 | 2 | Definitions as data: 11 policies → `Policies/*.psd1` with standard codes; role table; `Get-`/`Test-NSPConditionalAccessDefinition`; offline `Resolve-NSPConditionalAccessPolicy`. Legacy bodies captured (`tools/Export-LegacyParityBodies.ps1`) and **all 11 match** after the documented normalization (`Tests/Parity.Tests.ps1`). | **Done** |
 | 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **In progress.** Done and offline-tested: `Register-NSPGraphAppRegistration` (NSP.M365.Graph) + `Register-NSPConditionalAccessAppRegistration`, `Connect-NSPConditionalAccessGraph`, read-only `Get-NSPConditionalAccessInventory` (including the role-table check). First dev-tenant run succeeded (see findings below). Built and offline-tested since: `{ServiceAccounts}` exclusion kind (all definitions exclude it; parity unaffected); inventory resolves policy-referenced users and detects directory-sync accounts (both sync roles); `New-NSPConditionalAccessTenantProfile` (interactive or parameter-driven; never auto-picks breakglass); `Test-NSPConditionalAccessTenant` preflight; `ConvertTo-NSPConditionalAccessSanitizedInventory` (verified leak-free on the real dev snapshot). Second dev-tenant run done; its snapshot and profile are committed, sanitized together, as `Tests/Fixtures/DevTenant` with regression tests (`Tests/DevTenant.Tests.ps1`). **Phase 3 complete** apart from the optional naming survey. |
-| 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | |
+| 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | **Done except the backend parity test** (needs a live run with the cmdlet transport, which does not exist yet; moved to Phase 5). `New-NSPConditionalAccessDeploymentPlan`, `Set-NSPConditionalAccessPlanDecision`, `Get-NSPConditionalAccessPlanSummary`; canonical form, hash, and field diff (private). The planner gives identical output under PowerShell 5.1 and 7. See "Planning rules" below. |
 | 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | |
 | 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | |
 | 7 | Promotion + monitoring: `PromoteState`, TravelMFA templates and trip retirement, fold in NSP-ConditionalAccessChecks | |
@@ -278,6 +278,35 @@ hybrid, so the on-prem group / `_azure` / sync flow can be tested there. Design 
   those policies are adopted and updated. That is exactly the work Phase 4 plans.
 - With this profile, 4 of the 11 definitions resolve. The other 7 wait on the two missing group slots or
   on Apple Business Manager. That's the input for Phase 4's `BlockedPrerequisite` and prerequisite actions.
+
+## Planning rules (Phase 4, settled from the dev-tenant data)
+
+- **Canonical form.** Live policies and resolved bodies both reduce to flat, sorted `path = value`
+  fields. Name, state, IDs, timestamps, `@odata` annotations, nulls, and empties are not content.
+  Graph defaults are explicit: an omitted `clientAppTypes` is `all`, and sign-in frequency ignores its
+  default interval (`timeBased`) and authentication type. Anything the definition format cannot
+  express is kept as `unsupported.*`, so it always shows as a difference and adoption never silently
+  removes it.
+- **Matching order.** First the ownership record (object ID). Then an exact canonical hash. Then a
+  **`LegacyNames` display-name match**, a new definition key listing what the old wizard called the
+  policy. Last, similarity: a score of at least 0.75, and at least 0.1 ahead of the runner-up; a
+  narrower lead is a Conflict. On the dev tenant, similarity alone tied 0.667/0.667 for
+  NSP-BASE-MFA-01, which is why legacy names are checked first. Each live policy is claimed at most
+  once. Template-based policies are never candidates.
+- **State is never changed by a plan.** Creates use DefaultState (report-only). Updates and adoptions
+  keep the live state. Enforcement is a separate PromoteState plan.
+- **Adoption renames** to the naming standard and updates to the definition, after approval.
+- **Prerequisites.** Hybrid: `CreateOnPremGroup` plus a `CreateGroup` for `<name>_azure`, which the
+  policies depend on. Cloud-only: one `CreateGroup`. `CreateNamedLocation` covers a missing country.
+  A definition waiting on them is `PendingPrerequisite`, and its legacy policy is reserved. Re-plan
+  after prerequisites run.
+- **Decisions.** Only tenant-changing actions start as `Pending`, and only `Approved` items will run.
+  Plans are saved under `.nsp-conditionalaccess/plans` and rewritten atomically on each decision.
+
+On the dev tenant, the plan adopts the renamed legacy block policy by content, and adopts the other
+legacy policies by name. The only change for both lockout-risk block policies is adding the
+breakglass and service-account exclusions. For NSP-BASE-MFA-01 it shows that adopting would remove a
+portal-added 30-day sign-in frequency and an extra included group, which is why it is left for review.
 
 ## Converted-policy follow-ups
 

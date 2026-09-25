@@ -11,6 +11,7 @@ No output means it passed.
     Version = 1                       # bump on any behavior change
     Description = 'What it does, in plain words.'
     Notes = 'Origin, known quirks, review notes.'     # optional
+    LegacyNames = @('Old display name')   # optional: names existing tenants use for this policy (adoption matching)
     DefaultState = 'reportOnly'       # reportOnly | disabled | enabled
     # RequireBreakGlassExclusion = $false   # only as a deliberate, reviewed exception
 

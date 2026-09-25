@@ -1,0 +1,318 @@
+function New-NSPConditionalAccessDeploymentPlan {
+    <#
+    .SYNOPSIS
+        Offline: compares definitions with a tenant's live policies and proposes one reviewed action per item.
+    .DESCRIPTION
+        Inputs are an inventory and its tenant profile (objects or saved JSON paths). No Graph calls,
+        no writes to the tenant. -Save writes the plan under .nsp-conditionalaccess\plans (Git-ignored).
+
+        Prerequisites come first:
+          - CreateGroup / CreateOnPremGroup for a missing group slot that a plannable definition
+            needs. In a hybrid tenant, the on-premises group (synced later) and a cloud-only
+            '<name>_azure' companion that policies can use right away; in a cloud tenant, one cloud group.
+          - CreateNamedLocation for a missing country location.
+
+        Then one item per definition:
+          - BlockedPrerequisite: needs something the tool cannot create (an application).
+          - PendingPrerequisite: waits on prerequisite items; re-plan after they run. A live policy
+            with one of its LegacyNames is reserved for it and noted.
+          - For resolvable definitions, the matching order is: the ownership record (object ID),
+            exact canonical content, a LegacyNames display-name match, then similarity (score of
+            at least 0.75 and at least 0.1 ahead of the runner-up). Each live policy is claimed at
+            most once. Template-based (Microsoft-managed) policies are never candidates.
+          - Owned: NoChange, UpdateInPlace (definition changed, live unchanged since applied), or
+            Drifted (live changed outside this tool), or Create if the owned object is gone.
+          - Unowned match: AdoptOrReview, with confidence Exact / LegacyName / Similar and the
+            field differences. Approving it updates the policy to the definition and renames it
+            to the naming standard.
+          - Ambiguous match: Conflict. Otherwise: Create.
+
+        State is never changed by a plan. Create uses the definition's DefaultState (report-only
+        for every shipped definition); updates and adoptions keep the live state. Enforcement
+        is a separate PromoteState plan.
+
+        Every tenant-changing item starts with Decision 'Pending'. Nothing runs until it is
+        approved with Set-NSPConditionalAccessPlanDecision.
+    .EXAMPLE
+        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $inventory -TenantProfile $tenantProfile.Path -Save
+        $plan.Items | Format-Table ItemId, Action, Confidence, Decision, Reason -Wrap
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)]$Inventory,
+        [Parameter(Mandatory)]$TenantProfile,
+        [object[]]$Definition,
+        [switch]$Save,
+        [string]$ConfigRoot
+    )
+
+    if ($Inventory -is [string]) { $Inventory = Get-Content -LiteralPath $Inventory -Raw | ConvertFrom-Json }
+    if ($TenantProfile -is [string]) { $TenantProfile = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json }
+    if (-not $Definition) { $Definition = @(Get-NSPConditionalAccessDefinition) }
+    function Get-Value { param($Object, [string]$Key) Get-NSPConditionalAccessMapValue $Object $Key }
+    function Get-List { param($Object, [string]$Key) @(Get-NSPConditionalAccessMapValue $Object $Key | Where-Object { $null -ne $_ }) }
+
+    $tenantId = Get-Value $Inventory 'TenantId'
+    if ($tenantId -ne (Get-Value $TenantProfile 'TenantId')) {
+        throw "The tenant profile is for $(Get-Value $TenantProfile 'TenantId') but the inventory is from $tenantId."
+    }
+    if (-not @(Get-List (Get-Value $TenantProfile 'BreakGlass') 'Ids').Count) {
+        throw 'The tenant profile has no breakglass account. Rebuild it with New-NSPConditionalAccessTenantProfile.'
+    }
+    $hybrid = [bool](Get-Value $TenantProfile 'Hybrid')
+    $directory = Get-Value $Inventory 'Directory'
+    $applications = Get-Value $directory 'Applications'
+    $groups = Get-Value $TenantProfile 'Groups'
+    $countries = Get-Value (Get-Value $TenantProfile 'NamedLocations') 'Countries'
+    $slotDefaults = @{}
+    foreach ($slot in Get-NSPConditionalAccessGroupSlot) { $slotDefaults[$slot.Slot] = $slot.DefaultName }
+
+    # --- Live policies -----------------------------------------------------------------------
+    $livePolicies = @(Get-List $Inventory 'Policies')
+    $liveById = @{}
+    $candidates = [System.Collections.Generic.List[object]]::new()
+    foreach ($policy in $livePolicies) {
+        $canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $policy
+        $entry = [pscustomobject]@{
+            Id = Get-Value $policy 'id'
+            DisplayName = Get-Value $policy 'displayName'
+            State = Get-Value $policy 'state'
+            TemplateId = Get-Value $policy 'templateId'
+            Canonical = $canonical
+            Hash = Get-NSPConditionalAccessPolicyHash -Canonical $canonical
+            ClaimedBy = $null
+        }
+        $liveById[$entry.Id] = $entry
+        if (-not $entry.TemplateId) { $candidates.Add($entry) }
+    }
+
+    # --- Prerequisites -----------------------------------------------------------------------
+    $prerequisites = [ordered]@{}
+    $items = [System.Collections.Generic.List[object]]::new()
+    function ConvertTo-PlanItem {
+        param([string]$ItemId, [string]$Kind, [string]$Action, [hashtable]$Extra = @{})
+        $actionable = $Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation'
+        $item = [ordered]@{
+            ItemId = $ItemId
+            Kind = $Kind
+            Action = $Action
+            Decision = if ($actionable) { 'Pending' } else { 'NotActionable' }
+            DefinitionId = $null
+            DisplayName = $null
+            Confidence = $null
+            Score = $null
+            LiveObjectId = $null
+            LiveDisplayName = $null
+            LiveState = $null
+            DependsOn = @()
+            Reason = $null
+            Differences = @()
+            DesiredBody = $null
+            DesiredHash = $null
+            LiveHash = $null
+        }
+        foreach ($key in $Extra.Keys) { $item[$key] = $Extra[$key] }
+        [pscustomobject]$item
+    }
+    function Get-GroupPrerequisite {
+        param([string]$Slot)
+        $cloudId = "group:$Slot"
+        if (-not $prerequisites.Contains($cloudId)) {
+            $name = if ($slotDefaults.ContainsKey($Slot)) { $slotDefaults[$Slot] } else { "Group-$Slot" }
+            if ($hybrid) {
+                $prerequisites["group-onprem:$Slot"] = ConvertTo-PlanItem "group-onprem:$Slot" 'Prerequisite' 'CreateOnPremGroup' @{
+                    DisplayName = $name
+                    DesiredBody = [ordered]@{ name = $name; groupScope = 'Global'; groupCategory = 'Security' }
+                    Reason = "Slot $Slot has no group. Hybrid tenant: create '$name' in Active Directory (a script is generated at execution) so on-premises membership syncs; re-plan after sync to add it to the slot."
+                }
+                $cloudName = "$($name)_azure"
+                $reason = "Cloud-only companion for slot $Slot, so policies can ship before '$name' syncs; cloud-only users are managed here."
+            } else {
+                $cloudName = $name
+                $reason = "Slot $Slot has no group."
+            }
+            $prerequisites[$cloudId] = ConvertTo-PlanItem $cloudId 'Prerequisite' 'CreateGroup' @{
+                DisplayName = $cloudName
+                DesiredBody = [ordered]@{ displayName = $cloudName; mailEnabled = $false; mailNickname = ($cloudName -replace '[^A-Za-z0-9]', ''); securityEnabled = $true }
+                Reason = $reason
+            }
+        }
+        $cloudId
+    }
+    function Get-CountryPrerequisite {
+        param([string]$Iso)
+        $id = "location:$Iso"
+        if (-not $prerequisites.Contains($id)) {
+            $prerequisites[$id] = ConvertTo-PlanItem $id 'Prerequisite' 'CreateNamedLocation' @{
+                DisplayName = "NSP-LOC-$Iso"
+                DesiredBody = [ordered]@{
+                    '@odata.type' = '#microsoft.graph.countryNamedLocation'
+                    displayName = "NSP-LOC-$Iso"
+                    countriesAndRegions = @($Iso)
+                    includeUnknownCountriesAndRegions = $false
+                }
+                Reason = "No named location is bound for country $Iso."
+            }
+        }
+        $id
+    }
+
+    # --- Classify definitions ------------------------------------------------------------------
+    $resolved = [System.Collections.Generic.List[object]]::new()
+    $policyItems = [ordered]@{}
+    foreach ($def in $Definition) {
+        $id = $def['Id']
+        $displayName = "$id $($def['Name'])"
+        $legacyNames = @($def['LegacyNames'] | Where-Object { $_ })
+        $blocked = [System.Collections.Generic.List[string]]::new()
+        $missing = [System.Collections.Generic.List[object]]::new()
+        foreach ($reference in Get-NSPConditionalAccessDefinitionReference -Definition $def) {
+            switch ($reference.Kind) {
+                'App' { if (-not (Get-Value $applications $reference.Name)) { $blocked.Add("{App:$($reference.Name)} is not in the tenant") } }
+                'Group' {
+                    $slot = Get-Value $groups $reference.Name
+                    if (-not $slot -or -not @(Get-List $slot 'Ids').Count) { $missing.Add(@{ Kind = 'Group'; Name = $reference.Name }) }
+                }
+                'Country' {
+                    $iso = if ($reference.Name -eq 'Home') { Get-Value $TenantProfile 'HomeCountry' } else { $reference.Name }
+                    if (-not $iso) { $blocked.Add('{Country:Home} needs HomeCountry in the tenant profile') }
+                    elseif (-not (Get-Value $countries $iso)) { $missing.Add(@{ Kind = 'Country'; Name = $iso }) }
+                }
+            }
+        }
+
+        if ($blocked.Count) {
+            $policyItems[$id] = ConvertTo-PlanItem $id 'Policy' 'BlockedPrerequisite' @{ DefinitionId = $id; DisplayName = $displayName; Reason = ($blocked -join '; ') + '.' }
+            continue
+        }
+        if ($missing.Count) {
+            $dependsOn = @($missing | ForEach-Object { if ($_.Kind -eq 'Group') { Get-GroupPrerequisite $_.Name } else { Get-CountryPrerequisite $_.Name } })
+            $item = ConvertTo-PlanItem $id 'Policy' 'PendingPrerequisite' @{
+                DefinitionId = $id; DisplayName = $displayName; DependsOn = $dependsOn
+                Reason = "Waits on $($dependsOn -join ', '). Re-plan after they run."
+            }
+            $legacy = @($candidates | Where-Object { -not $_.ClaimedBy -and $_.DisplayName -in $legacyNames })
+            if ($legacy.Count -eq 1) {
+                $legacy[0].ClaimedBy = $id
+                $item.LiveObjectId = $legacy[0].Id; $item.LiveDisplayName = $legacy[0].DisplayName; $item.LiveState = $legacy[0].State
+                $item.Reason += " Live policy '$($legacy[0].DisplayName)' has a legacy name for this definition and is reserved for adoption."
+            }
+            $policyItems[$id] = $item
+            continue
+        }
+
+        $body = Resolve-NSPConditionalAccessPolicy -Definition $def -TenantProfile $TenantProfile -Directory $directory
+        $canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $body
+        $resolved.Add([pscustomobject]@{
+                Id = $id; DisplayName = $displayName; LegacyNames = $legacyNames; Definition = $def
+                Body = $body; Canonical = $canonical; Hash = Get-NSPConditionalAccessPolicyHash -Canonical $canonical
+                Match = $null; Confidence = $null; Score = $null; Conflict = $null
+            })
+    }
+
+    # --- Match resolved definitions to live policies -------------------------------------------
+    $ownership = Get-NSPConditionalAccessOwnership -TenantId $tenantId -ConfigRoot $ConfigRoot
+    foreach ($entry in $resolved) {
+        if ($ownership.ContainsKey($entry.Id)) {
+            $live = $liveById[[string]$ownership[$entry.Id].ObjectId]
+            if ($live) { $live.ClaimedBy = $entry.Id; $entry.Match = $live; $entry.Confidence = 'Owned' }
+            else { $entry.Confidence = 'OwnedMissing' }
+        }
+    }
+    foreach ($stage in 'Exact', 'LegacyName') {
+        foreach ($entry in @($resolved | Where-Object { -not $_.Confidence })) {
+            $found = @($candidates | Where-Object {
+                    -not $_.ClaimedBy -and $(if ($stage -eq 'Exact') { $_.Hash -eq $entry.Hash } else { $_.DisplayName -in $entry.LegacyNames })
+                })
+            if ($found.Count -eq 1) { $found[0].ClaimedBy = $entry.Id; $entry.Match = $found[0]; $entry.Confidence = $stage }
+            elseif ($found.Count -gt 1) { $entry.Confidence = 'Conflict'; $entry.Conflict = "Several live policies match ($stage): $(($found | ForEach-Object DisplayName) -join ', ')." }
+        }
+    }
+    $pairs = foreach ($entry in @($resolved | Where-Object { -not $_.Confidence })) {
+        foreach ($live in @($candidates | Where-Object { -not $_.ClaimedBy })) {
+            $comparison = Compare-NSPConditionalAccessCanonicalPolicy -Live $live.Canonical -Desired $entry.Canonical
+            [pscustomobject]@{ Entry = $entry; Live = $live; Score = $comparison.Score }
+        }
+    }
+    foreach ($pair in @($pairs | Where-Object Score -ge 0.75 | Sort-Object Score -Descending)) {
+        if ($pair.Entry.Confidence -or $pair.Live.ClaimedBy) { continue }
+        $rivals = @($pairs | Where-Object { $_.Entry -eq $pair.Entry -and $_.Live -ne $pair.Live -and -not $_.Live.ClaimedBy } | Sort-Object Score -Descending)
+        if ($rivals.Count -and ($pair.Score - $rivals[0].Score) -lt 0.1) {
+            $pair.Entry.Confidence = 'Conflict'
+            $pair.Entry.Conflict = "Similar live policies are too close to call: '$($pair.Live.DisplayName)' ($($pair.Score)) and '$($rivals[0].Live.DisplayName)' ($($rivals[0].Score))."
+            continue
+        }
+        $pair.Live.ClaimedBy = $pair.Entry.Id
+        $pair.Entry.Match = $pair.Live; $pair.Entry.Confidence = 'Similar'; $pair.Entry.Score = $pair.Score
+    }
+
+    # --- Actions -------------------------------------------------------------------------------
+    $schema = Get-NSPConditionalAccessDefinitionSchema
+    foreach ($entry in $resolved) {
+        $live = $entry.Match
+        $extra = @{ DefinitionId = $entry.Id; DisplayName = $entry.DisplayName; Confidence = $entry.Confidence; DesiredHash = $entry.Hash }
+        if ($live) {
+            $comparison = Compare-NSPConditionalAccessCanonicalPolicy -Live $live.Canonical -Desired $entry.Canonical
+            $body = [ordered]@{}
+            foreach ($key in $entry.Body.Keys) { $body[$key] = $entry.Body[$key] }
+            $body['state'] = $live.State
+            $extra += @{
+                LiveObjectId = $live.Id; LiveDisplayName = $live.DisplayName; LiveState = $live.State; LiveHash = $live.Hash
+                Differences = $comparison.Differences; Score = $comparison.Score; DesiredBody = $body
+            }
+            $renamed = $live.DisplayName -cne $entry.DisplayName
+            if ($entry.Confidence -eq 'Owned') {
+                $record = $ownership[$entry.Id]
+                $action = if ($live.Hash -eq $entry.Hash -and -not $renamed) { 'NoChange' }
+                elseif ($live.Hash -eq $record.AppliedHash) { 'UpdateInPlace' }
+                else { 'Drifted' }
+                $extra.Reason = switch ($action) {
+                    'NoChange' { 'Live policy matches the definition.' }
+                    'UpdateInPlace' { "The definition changed since it was applied$(if ($renamed) { ', or the policy was renamed' }); the live policy was not changed outside this tool." }
+                    'Drifted' { 'The live policy was changed outside this tool since it was applied. Review the differences; approving reapplies the definition.' }
+                }
+            } else {
+                $action = 'AdoptOrReview'
+                $extra.Reason = "Existing policy '$($live.DisplayName)' matches by $($entry.Confidence). Approving adopts it, updates it to the definition$(if ($renamed) { ", and renames it to '$($entry.DisplayName)'" }). State stays $($live.State)."
+            }
+        } elseif ($entry.Confidence -eq 'Conflict') {
+            $action = 'Conflict'
+            $extra.Reason = $entry.Conflict
+        } else {
+            $action = 'Create'
+            $extra.DesiredBody = $entry.Body
+            $extra.Reason = if ($entry.Confidence -eq 'OwnedMissing') {
+                "The owned policy $($ownership[$entry.Id].ObjectId) no longer exists in the tenant. Creating it again."
+            } else {
+                "No existing policy matches. Created in state $($schema.States[$entry.Definition['DefaultState']])."
+            }
+        }
+        $policyItems[$entry.Id] = ConvertTo-PlanItem $entry.Id 'Policy' $action $extra
+    }
+
+    foreach ($item in $prerequisites.Values) { $items.Add($item) }
+    foreach ($def in $Definition) { $items.Add($policyItems[$def['Id']]) }
+
+    $findings = @(Test-NSPConditionalAccessTenant -Inventory $Inventory -TenantProfile $TenantProfile)
+    $plan = [pscustomobject][ordered]@{
+        SchemaVersion = 1
+        PlanId = [guid]::NewGuid().ToString()
+        CreatedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+        TenantId = $tenantId
+        TenantDomain = Get-Value $Inventory 'TenantDomain'
+        InventoryCapturedAtUtc = Get-Value $Inventory 'CapturedAtUtc'
+        ProfileCreatedAtUtc = Get-Value $TenantProfile 'CreatedAtUtc'
+        Items = $items.ToArray()
+        Unmanaged = @($candidates | Where-Object { -not $_.ClaimedBy } | ForEach-Object { [pscustomobject]@{ Id = $_.Id; DisplayName = $_.DisplayName; State = $_.State } })
+        TemplatePolicies = @($liveById.Values | Where-Object TemplateId | Sort-Object DisplayName | ForEach-Object { [pscustomobject]@{ Id = $_.Id; DisplayName = $_.DisplayName; State = $_.State } })
+        PreflightErrors = @($findings | Where-Object Severity -eq 'Error' | Select-Object Rule, Subject, Message)
+        Path = $null
+    }
+    if ($Save -and $PSCmdlet.ShouldProcess($tenantId, 'Save deployment plan')) {
+        $folder = Join-Path (Get-NSPConditionalAccessLocalPath -Kind Plans -ConfigRoot $ConfigRoot) $tenantId
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $plan.Path = Join-Path $folder ((Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss') + '.json')
+        ConvertTo-Json -InputObject $plan -Depth 32 | Set-Content -LiteralPath $plan.Path -Encoding UTF8
+    }
+    $plan
+}

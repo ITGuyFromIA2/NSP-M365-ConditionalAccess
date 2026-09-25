@@ -65,6 +65,9 @@ function Test-NSPConditionalAccessDefinition {
         }
         if (-not ($d['Name'] -is [string] -and $d['Name'].Trim())) { ConvertTo-Finding $d Error Name 'Name is required.' }
         if (-not ($d['Version'] -is [int] -and $d['Version'] -ge 1)) { ConvertTo-Finding $d Error Version 'Version must be a whole number of at least 1.' }
+        if ($d.Contains('LegacyNames') -and @($d['LegacyNames'] | Where-Object { $_ -isnot [string] -or -not $_.Trim() }).Count) {
+            ConvertTo-Finding $d Error LegacyNames 'LegacyNames must be a list of non-empty display names.'
+        }
         if ($d['DefaultState'] -cnotin @($schema.States.Keys)) {
             ConvertTo-Finding $d Error DefaultState "DefaultState must be one of: $(@($schema.States.Keys) -join ', ')."
         }

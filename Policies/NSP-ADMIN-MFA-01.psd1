@@ -4,6 +4,7 @@
     Version = 1
     Description = 'Holders of privileged directory roles must complete MFA at every sign-in.'
     Notes = 'Converted from Legacy/Policies/ADMIN-MFAPolicy.ps1. The legacy bare role template IDs are now named role references.'
+    LegacyNames = @('Admin - MFA Policy')
     DefaultState = 'reportOnly'
 
     Users = @{

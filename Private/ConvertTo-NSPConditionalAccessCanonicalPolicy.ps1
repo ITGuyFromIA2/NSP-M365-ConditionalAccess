@@ -1,0 +1,120 @@
+function ConvertTo-NSPConditionalAccessCanonicalPolicy {
+    <#
+    .SYNOPSIS
+        Reduces a live Graph policy or a resolved body to a flat, sorted set of comparable fields.
+    .DESCRIPTION
+        Both sides of every comparison go through this, so equal meaning gives equal output:
+          - keys are flat paths ('users.excludeUsers', 'grant.builtInControls', ...);
+          - lists are sets: sorted, de-duplicated, and omitted when empty;
+          - Graph defaults are made explicit: clientAppTypes defaults to 'all', and sign-in
+            frequency ignores its default interval and authentication type;
+          - displayName, state, IDs, timestamps, and @odata annotations are not part of a policy's
+            content. State is managed separately (report-only on create, PromoteState to enforce).
+
+        Anything Graph returns that the definition format cannot express (device filters,
+        authentication strength, terms of use, persistent browser, ...) is kept as
+        'unsupported.<path>' with its JSON. A definition never produces these, so they always
+        show as differences, and adopting a policy cannot silently remove them.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)]$Policy
+    )
+
+    function Get-Value { param($Object, [string]$Key) Get-NSPConditionalAccessMapValue $Object $Key }
+    function Test-Empty {
+        param($Value)
+        if ($null -eq $Value) { return $true }
+        if ($Value -is [string]) { return -not $Value }
+        if ($Value -is [System.Collections.IDictionary]) {
+            foreach ($key in $Value.Keys) { if (-not (Test-Empty $Value[$key])) { return $false } }
+            return $true
+        }
+        if ($Value -is [System.Management.Automation.PSCustomObject]) {
+            foreach ($p in $Value.PSObject.Properties) { if (-not (Test-Empty $p.Value)) { return $false } }
+            return $true
+        }
+        if ($Value -is [System.Collections.IEnumerable]) { return @($Value | Where-Object { -not (Test-Empty $_) }).Count -eq 0 }
+        $false
+    }
+    function Get-Keys {
+        param($Object)
+        if ($null -eq $Object) { return @() }
+        if ($Object -is [System.Collections.IDictionary]) { return @($Object.Keys) }
+        @($Object.PSObject.Properties.Name)
+    }
+
+    $fields = @{}
+    function Add-CanonicalField {
+        param([string]$Path, $Value, [switch]$Scalar)
+        if ($Scalar) {
+            if ($null -ne $Value -and "$Value") { $fields[$Path] = [string]$Value }
+            return
+        }
+        $items = @($Value | Where-Object { $null -ne $_ -and "$_" } | ForEach-Object { [string]$_ } | Sort-Object -Unique -CaseSensitive)
+        if ($items.Count) { $fields[$Path] = $items }
+    }
+    function Add-Unsupported {
+        param([string]$Path, $Value)
+        if (-not (Test-Empty $Value)) { $fields["unsupported.$Path"] = ConvertTo-Json -InputObject $Value -Depth 16 -Compress }
+    }
+
+    # Graph property -> canonical path, per condition section. Everything else in a section is unsupported.
+    $known = @{
+        users = @{ includeUsers = 'users.includeUsers'; excludeUsers = 'users.excludeUsers'; includeGroups = 'users.includeGroups'; excludeGroups = 'users.excludeGroups'; includeRoles = 'users.includeRoles'; excludeRoles = 'users.excludeRoles' }
+        applications = @{ includeApplications = 'applications.includeApplications'; excludeApplications = 'applications.excludeApplications'; includeUserActions = 'applications.includeUserActions' }
+        platforms = @{ includePlatforms = 'platforms.includePlatforms'; excludePlatforms = 'platforms.excludePlatforms' }
+        locations = @{ includeLocations = 'locations.includeLocations'; excludeLocations = 'locations.excludeLocations' }
+    }
+    $conditions = Get-Value $Policy 'conditions'
+    foreach ($section in Get-Keys $conditions) {
+        if ($section -like '*@odata*') { continue }
+        $value = Get-Value $conditions $section
+        if ($known.ContainsKey($section)) {
+            foreach ($key in Get-Keys $value) {
+                if ($key -like '*@odata*') { continue }
+                if ($known[$section].ContainsKey($key)) { Add-CanonicalField $known[$section][$key] (Get-Value $value $key) }
+                else { Add-Unsupported "conditions.$section.$key" (Get-Value $value $key) }
+            }
+        } elseif ($section -in 'clientAppTypes', 'signInRiskLevels') {
+            Add-CanonicalField $section $value
+        } else {
+            Add-Unsupported "conditions.$section" $value
+        }
+    }
+    if (-not $fields.ContainsKey('clientAppTypes')) { $fields['clientAppTypes'] = @('all') }
+
+    $grant = Get-Value $Policy 'grantControls'
+    foreach ($key in Get-Keys $grant) {
+        if ($key -like '*@odata*') { continue }
+        switch ($key) {
+            'builtInControls' { Add-CanonicalField 'grant.builtInControls' (Get-Value $grant $key) }
+            'operator' { }
+            default { Add-Unsupported "grantControls.$key" (Get-Value $grant $key) }
+        }
+    }
+    # The operator only means something when there are controls to combine.
+    if ($fields.ContainsKey('grant.builtInControls')) { Add-CanonicalField 'grant.operator' (Get-Value $grant 'operator') -Scalar }
+
+    $session = Get-Value $Policy 'sessionControls'
+    foreach ($key in Get-Keys $session) {
+        if ($key -like '*@odata*') { continue }
+        $value = Get-Value $session $key
+        if ($key -eq 'signInFrequency') {
+            if (-not (Test-Empty $value) -and (Get-Value $value 'isEnabled') -ne $false) {
+                Add-CanonicalField 'session.signInFrequency' "$(Get-Value $value 'value') $(Get-Value $value 'type')" -Scalar
+                $interval = Get-Value $value 'frequencyInterval'
+                if ($interval -and $interval -ne 'timeBased') { Add-Unsupported 'sessionControls.signInFrequency.frequencyInterval' $interval }
+                $authType = Get-Value $value 'authenticationType'
+                if ($authType -and $authType -ne 'primaryAndSecondaryAuthentication') { Add-Unsupported 'sessionControls.signInFrequency.authenticationType' $authType }
+            }
+        } else {
+            Add-Unsupported "sessionControls.$key" $value
+        }
+    }
+
+    $canonical = [ordered]@{}
+    foreach ($path in @($fields.Keys) | Sort-Object) { $canonical[$path] = $fields[$path] }
+    $canonical
+}

@@ -17,5 +17,10 @@
   breakglass preflight), and `ConvertTo-NSPConditionalAccessSanitizedInventory`.
 - The sanitizer handles a tenant profile in the same pass. The first real fixture pair (a sanitized
   dev-tenant run) is committed with regression tests.
+- Planning: `New-NSPConditionalAccessDeploymentPlan` (offline; prerequisites, adoption by
+  ownership / exact content / legacy name / similarity, conflicts, blocked and pending items),
+  `Set-NSPConditionalAccessPlanDecision`, `Get-NSPConditionalAccessPlanSummary`. Definitions gain
+  `LegacyNames`. The sanitizer and client-data gate no longer treat Graph `@odata` annotation keys as
+  e-mail addresses.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

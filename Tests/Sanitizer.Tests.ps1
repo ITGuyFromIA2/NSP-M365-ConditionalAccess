@@ -33,6 +33,7 @@ BeforeAll {
             BreakGlassCandidates = @(@{ id = '55555555-aaaa-2222-3333-444444444444'; displayName = 'Break Glass 01'; userPrincipalName = "bg01$($at)contoso.onmicrosoft.com" })
             RoleTemplates = @(@{ id = $script:globalAdminTemplate; displayName = 'Global Administrator' })
             Notes = "Contact jane.doe$($at)contoso.com"
+            Annotated = @{ 'authenticationStrength@odata.context' = 'https://graph.microsoft.com/v1.0/$metadata#x' }
         }
     }
     $script:result = ConvertTo-NSPConditionalAccessSanitizedInventory -Inventory (Get-TestInventory)
@@ -100,8 +101,12 @@ Describe 'ConvertTo-NSPConditionalAccessSanitizedInventory' {
         (ConvertTo-Json -InputObject $both -Depth 32) | Should -Not -Match 'contoso'
     }
 
+    It 'leaves Graph annotation keys alone' {
+        $script:result.Annotated.PSObject.Properties.Name | Should -Be @('authenticationStrength@odata.context')
+    }
+
     It 'passes the repository client-data gate' {
-        $gate = '(?i)\\\\[a-z0-9._-]+\\[a-z0-9$._-]+|[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}'
+        $gate = '(?i)\\\\[a-z0-9._-]+\\[a-z0-9$._-]+|[a-z0-9._%+-]+@(?!odata\.)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}'
         $script:text | Should -Not -Match $gate
     }
 }

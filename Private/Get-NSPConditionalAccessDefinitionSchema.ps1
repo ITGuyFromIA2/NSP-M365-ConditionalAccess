@@ -18,7 +18,7 @@ function Get-NSPConditionalAccessDefinitionSchema {
 
     @{
         TopLevelKeys = @(
-            'Id', 'Name', 'Version', 'Description', 'Notes', 'DefaultState', 'RequireBreakGlassExclusion',
+            'Id', 'Name', 'Version', 'Description', 'Notes', 'LegacyNames', 'DefaultState', 'RequireBreakGlassExclusion',
             'Users', 'Applications', 'Platforms', 'Locations', 'ClientAppTypes', 'SignInRiskLevels',
             'Grant', 'Session', 'SourcePath'
         )

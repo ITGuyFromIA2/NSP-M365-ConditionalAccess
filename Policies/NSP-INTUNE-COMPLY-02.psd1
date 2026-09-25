@@ -4,6 +4,7 @@
     Version = 1
     Description = 'On Android and iOS, access to Microsoft Intune requires a compliant device or MFA, re-prompted every hour.'
     Notes = 'Converted from Legacy/Policies/Intune_CompliantOrMFA.ps1.'
+    LegacyNames = @('Intune - Compliant or MFA')
     DefaultState = 'reportOnly'
 
     Users = @{

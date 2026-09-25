@@ -85,7 +85,7 @@
       "state": "enabled",
       "createdDateTime": "2021-03-23T19:26:28.4561274Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000002')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000002')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "block"
@@ -151,7 +151,7 @@
       "state": "enabled",
       "createdDateTime": "2021-03-23T19:26:35.3812507Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000004')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000004')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "block"
@@ -218,7 +218,7 @@
       "state": "enabled",
       "createdDateTime": "2021-03-23T19:26:36.3545805Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000009')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000009')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "mfa"
@@ -298,7 +298,7 @@
       "state": "enabled",
       "createdDateTime": "2021-03-23T19:26:37.3000235Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000012')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000012')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "mfa"
@@ -371,7 +371,7 @@
       "state": "disabled",
       "createdDateTime": "2021-07-07T13:50:20.4662247Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000014')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000014')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "domainJoinedDevice"
@@ -431,7 +431,7 @@
       "state": "disabled",
       "createdDateTime": "2021-07-07T13:53:10.6881343Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000015')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000015')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "block"
@@ -488,7 +488,7 @@
       "state": "enabled",
       "createdDateTime": "2025-03-31T20:31:24.1230899Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000016')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000016')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "block"
@@ -544,7 +544,7 @@
       "state": "enabled",
       "createdDateTime": "2025-03-31T21:25:17.9233697Z",
       "grantControls": {
-        "email@fixture": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000017')/grantControls/authenticationStrength/$entity",
+        "authenticationStrength@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies('00000000-0000-4000-8000-000000000017')/grantControls/authenticationStrength/$entity",
         "customAuthenticationFactors": [],
         "builtInControls": [
           "block"

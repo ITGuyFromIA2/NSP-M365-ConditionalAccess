@@ -4,6 +4,7 @@
     Version = 1
     Description = 'Members of the EnableMFA and MFACatchAll groups must complete MFA for Apple Business Manager, re-prompted every 30 days. The Apple Business Manager service principal must already exist in the tenant.'
     Notes = 'Converted from Legacy/Policies/Intune_ABMPolicy.ps1.'
+    LegacyNames = @('Intune - ABM Policy')
     DefaultState = 'reportOnly'
 
     Users = @{

@@ -36,7 +36,15 @@ $inventory.RoleTableCheck | Where-Object Status -ne 'Match'
 # 3. Build the tenant profile (offline, from the snapshot) and run the preflight.
 $tenantProfile = New-NSPConditionalAccessTenantProfile -Inventory $inventory -Interactive
 Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $tenantProfile.Path | Format-Table -Wrap
+
+# 4. Plan (offline), review, and decide. Nothing runs until an item is Approved.
+$plan = New-NSPConditionalAccessDeploymentPlan -Inventory $inventory -TenantProfile $tenantProfile.Path -Save
+Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
+($plan.Items | Where-Object ItemId -eq 'NSP-BASE-MFA-01').Differences     # field-level detail
+Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-BASE-GEO-01' -Decision Approve
 ```
+
+Steps 3 and 4 work from saved files, so they can be repeated without signing in again.
 
 The profile builder never picks breakglass for you. It lists the accounts that existing policies
 exclude, the directory-sync accounts, and any breakglass-named users, and asks you to sort each

@@ -12,9 +12,12 @@
         'ConvertTo-NSPConditionalAccessSanitizedInventory'
         'Get-NSPConditionalAccessDefinition'
         'Get-NSPConditionalAccessInventory'
+        'Get-NSPConditionalAccessPlanSummary'
+        'New-NSPConditionalAccessDeploymentPlan'
         'New-NSPConditionalAccessTenantProfile'
         'Register-NSPConditionalAccessAppRegistration'
         'Resolve-NSPConditionalAccessPolicy'
+        'Set-NSPConditionalAccessPlanDecision'
         'Test-NSPConditionalAccessDefinition'
         'Test-NSPConditionalAccessTenant'
     )

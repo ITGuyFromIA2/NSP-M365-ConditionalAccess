@@ -47,8 +47,8 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
     $secrets = [System.Collections.Generic.List[string]]::new()
 
     # --- Names -----------------------------------------------------------------------------
-    $legacyPolicyNames = @(Get-ChildItem -LiteralPath (Join-Path $script:ModuleRoot 'Tests\Fixtures\LegacyParity') -Filter '*.json' -ErrorAction SilentlyContinue |
-            ForEach-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).Body.DisplayName })
+    $legacyPolicyNames = @(Get-NSPConditionalAccessDefinition | ForEach-Object { $_['LegacyNames'] } | Where-Object { $_ })
+
     $policyNames = @{}
     foreach ($policy in Get-Items $copy.Policies) {
         $name = [string]$policy.displayName
@@ -159,7 +159,8 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
             if (-not $guidMap.ContainsKey($guid)) { $guidMap[$guid] = '00000000-0000-4000-8000-{0:D12}' -f ($guidMap.Count + 1) }
             $guidMap[$guid]
         })
-    $text = [regex]::Replace($text, '(?i)[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}', {
+    # Graph annotation keys ('authenticationStrength@odata.context') look like addresses; leave them.
+    $text = [regex]::Replace($text, '(?i)[a-z0-9._%+-]+@(?!odata\.)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}', {
             param($match)
             $secrets.Add($match.Value)
             'email@fixture'

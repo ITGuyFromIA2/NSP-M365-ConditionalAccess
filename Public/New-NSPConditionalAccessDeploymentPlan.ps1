@@ -116,7 +116,7 @@ function New-NSPConditionalAccessDeploymentPlan {
     $items = [System.Collections.Generic.List[object]]::new()
     function ConvertTo-PlanItem {
         param([string]$ItemId, [string]$Kind, [string]$Action, [hashtable]$Extra = @{})
-        $actionable = $Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation', 'Retire'
+        $actionable = $Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation', 'Retire', 'BindSyncedGroup', 'DeleteNamedLocation'
         $item = [ordered]@{
             ItemId = $ItemId
             Kind = $Kind
@@ -139,12 +139,43 @@ function New-NSPConditionalAccessDeploymentPlan {
         foreach ($key in $Extra.Keys) { $item[$key] = $Extra[$key] }
         [pscustomobject]$item
     }
+    # Synced groups by display name: once the on-premises group a CreateOnPremGroup item asked for
+    # has synced, it is bound into its slot (or travel entry) instead of anything being created.
+    $syncedByName = @{}
+    $groupSynced = @{}
+    foreach ($group in Get-List $Inventory 'Groups') {
+        $groupSynced[[string](Get-Value $group 'id')] = [bool](Get-Value $group 'onPremisesSyncEnabled')
+        if (Get-Value $group 'onPremisesSyncEnabled') {
+            $name = [string](Get-Value $group 'displayName')
+            if (-not $syncedByName.ContainsKey($name)) { $syncedByName[$name] = [System.Collections.Generic.List[object]]::new() }
+            $syncedByName[$name].Add($group)
+        }
+    }
+    function Get-BindPrerequisite {
+        # Returns the bind item's Id, or $null when no single synced group has the expected name.
+        param([string]$Key, [string]$Prefix, [string]$Name, [string]$Why)
+        $found = if ($syncedByName.ContainsKey($Name)) { @($syncedByName[$Name]) } else { @() }
+        if ($found.Count -ne 1) { return $null }
+        $id = "bind$($Prefix):$Key"
+        if (-not $prerequisites.Contains($id)) {
+            $prerequisites[$id] = ConvertTo-PlanItem $id 'Prerequisite' 'BindSyncedGroup' @{
+                DisplayName = $Name
+                DesiredBody = [ordered]@{ bindKind = $(if ($Prefix -eq 'travelgroup') { 'TravelGroup' } else { 'Group' }); key = $Key; groupId = Get-Value $found[0] 'id'; label = $Name }
+                Reason = "The synced group '$Name' exists now. $Why"
+            }
+        }
+        $id
+    }
     function Get-GroupPrerequisite {
         # A slot group ('group:<Slot>') or a travel group ('travelgroup:<Key>'); same shape either way.
         param([string]$Slot, [string]$Prefix = 'group', [string]$Name)
         $cloudId = "$($Prefix):$Slot"
+        $name = if ($Name) { $Name } elseif ($slotDefaults.ContainsKey($Slot)) { $slotDefaults[$Slot] } else { "Group-$Slot" }
+        if ($hybrid) {
+            $bind = Get-BindPrerequisite -Key $Slot -Prefix $Prefix -Name $name -Why 'Binding it fills the empty slot; no group needs creating.'
+            if ($bind) { return $bind }
+        }
         if (-not $prerequisites.Contains($cloudId)) {
-            $name = if ($Name) { $Name } elseif ($slotDefaults.ContainsKey($Slot)) { $slotDefaults[$Slot] } else { "Group-$Slot" }
             if ($hybrid) {
                 $prerequisites["$Prefix-onprem:$Slot"] = ConvertTo-PlanItem "$Prefix-onprem:$Slot" 'Prerequisite' 'CreateOnPremGroup' @{
                     DisplayName = $name
@@ -181,6 +212,23 @@ function New-NSPConditionalAccessDeploymentPlan {
             }
         }
         $id
+    }
+
+    # A bound slot or travel entry that still has only its cloud-only companion.
+    if ($hybrid) {
+        $slotNames = if ($groups -is [System.Collections.IDictionary]) { @($groups.Keys) } else { @($groups.PSObject.Properties.Name) }
+        foreach ($slot in $slotNames) {
+            $ids = @(Get-List (Get-Value $groups $slot) 'Ids')
+            if ($ids.Count -and -not @($ids | Where-Object { $groupSynced[[string]$_] }).Count) {
+                $name = Get-Value (Get-Value $groups $slot) 'DefaultName'
+                if ($name) { Get-BindPrerequisite -Key $slot -Prefix 'group' -Name $name -Why 'Binding adds it next to the cloud-only companion; the policies using the slot then update on the next plan.' | Out-Null }
+            }
+        }
+        foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) {
+            if ($travel.Ids.Count -and -not @($travel.Ids | Where-Object { $groupSynced[[string]$_] }).Count -and $travel.DefaultName) {
+                Get-BindPrerequisite -Key $travel.Key -Prefix 'travelgroup' -Name $travel.DefaultName -Why 'Binding adds it next to the cloud-only companion; the travel policies then update on the next plan.' | Out-Null
+            }
+        }
     }
 
     # --- Classify definitions ------------------------------------------------------------------
@@ -373,6 +421,15 @@ function New-NSPConditionalAccessDeploymentPlan {
     foreach ($item in @($retireItems)) { $items.Add($item) }
 
     $findings = @(Test-NSPConditionalAccessTenant -Inventory $Inventory -TenantProfile $TenantProfile)
+    # Optional cleanup: unreferenced duplicates of a bound country location. Skip them freely.
+    foreach ($finding in @($findings | Where-Object Rule -eq 'OrphanNamedLocation')) {
+        if ($finding.Subject -match '^(?<name>.*) \[(?<id>[^\]]+)\]$') {
+            $items.Add((ConvertTo-PlanItem "location-delete:$($Matches.id)" 'Cleanup' 'DeleteNamedLocation' @{
+                        DisplayName = $Matches.name; LiveObjectId = $Matches.id; DesiredBody = [ordered]@{ id = $Matches.id; displayName = $Matches.name }
+                        Reason = "$($finding.Message) Deleting it changes no policy; the run re-checks that nothing references it."
+                    }))
+        }
+    }
     $plan = [pscustomobject][ordered]@{
         SchemaVersion = 1
         PlanId = [guid]::NewGuid().ToString()

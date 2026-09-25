@@ -265,6 +265,32 @@ function Invoke-NSPConditionalAccessRunStage {
             }
             return "Read back: $desiredState$(if ($attempt) { " after $attempt re-read(s)" })."
         }
+        'VerifySyncedGroup' {
+            $groupId = Get-Value $Item.DesiredBody 'groupId'
+            $group = try { Invoke-NSPGraphRequest -Uri "groups/$groupId`?`$select=id,displayName,onPremisesSyncEnabled" } catch { if (Test-NotFound $_) { $null } else { throw } }
+            if (-not $group) { throw "Group $groupId no longer exists. Re-plan." }
+            if (-not (Get-Value $group 'onPremisesSyncEnabled')) { throw "Group '$(Get-Value $group 'displayName')' is not synced from on-premises. Re-plan." }
+            Add-ItemValue ObjectId $groupId
+            return "Synced group '$(Get-Value $group 'displayName')' is present."
+        }
+        'VerifyUnreferenced' {
+            $locationId = Get-Value $Item.DesiredBody 'id'
+            $location = try { Invoke-NSPGraphRequest -Uri "identity/conditionalAccess/namedLocations/$locationId" } catch { if (Test-NotFound $_) { $null } else { throw } }
+            if (-not $location) { Add-ItemValue AlreadyApplied $true; return 'The named location is already gone.' }
+            $users = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object {
+                    $locations = Get-Value (Get-Value $_ 'conditions') 'locations'
+                    $locationId -in @(@(Get-Value $locations 'includeLocations') + @(Get-Value $locations 'excludeLocations'))
+                } | ForEach-Object { Get-Value $_ 'displayName' })
+            if ($users.Count) { throw "Named location '$(Get-Value $location 'displayName')' is used by: $($users -join ', '). Nothing was deleted." }
+            return 'No policy references it.'
+        }
+        'DeleteNamedLocation' {
+            if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Nothing to delete.' }
+            $locationId = Get-Value $Item.DesiredBody 'id'
+            try { Invoke-NSPGraphRequest -Method DELETE -Uri "identity/conditionalAccess/namedLocations/$locationId" | Out-Null }
+            catch { if (-not (Test-NotFound $_)) { throw } }
+            return "Deleted named location $locationId."
+        }
         'VerifyRetire' {
             # The safety order, re-checked at run time: no other policy may still exclude the
             # travel group, or deleting its travel policy would leave travelers unrestricted.
@@ -376,6 +402,7 @@ function Invoke-NSPConditionalAccessRunStage {
         'BindProfile' {
             $kind, $key = $Item.ItemId -split ':', 2
             $bindKind = switch ($kind) { 'group' { 'Group' } 'travelgroup' { 'TravelGroup' } default { 'Country' } }
+            if (Get-Value $Item.DesiredBody 'bindKind') { $bindKind = Get-Value $Item.DesiredBody 'bindKind'; $key = Get-Value $Item.DesiredBody 'key' }
             Write-NSPConditionalAccessProfileBinding -ProfilePath $Run.ProfilePath -Kind $bindKind -Key $key -ObjectId $Item.ObjectId -Label $desiredName
             return "Bound $($Item.ObjectId) to $bindKind $key in the tenant profile. Re-plan to use it."
         }

@@ -54,8 +54,12 @@ Describe 'New-NSPConditionalAccessDeploymentPlan on the dev tenant' {
             'NSP-INTUNE-MFA-01' = 'PendingPrerequisite'
             'NSP-INTUNE-MFA-02' = 'BlockedPrerequisite'
         }
-        @($script:plan.Items | ForEach-Object ItemId) | Should -Be @($expected.Keys)
+        $cleanup = @($script:plan.Items | Where-Object Action -eq 'DeleteNamedLocation')
+        @($script:plan.Items | Where-Object Action -ne 'DeleteNamedLocation' | ForEach-Object ItemId) | Should -Be @($expected.Keys)
         foreach ($id in $expected.Keys) { (Get-PlanItem $script:plan $id).Action | Should -Be $expected[$id] -Because $id }
+        # The dev tenant's four unreferenced duplicates of the bound US location, offered last as optional cleanup.
+        $cleanup.Count | Should -Be 4
+        @($script:plan.Items)[-1].Action | Should -Be 'DeleteNamedLocation'
     }
 
     It 'finds the renamed legacy policy by content, and the others by legacy name' {
@@ -88,7 +92,7 @@ Describe 'New-NSPConditionalAccessDeploymentPlan on the dev tenant' {
 
     It 'makes only tenant-changing items decidable, all Pending' {
         foreach ($item in $script:plan.Items) {
-            $expected = if ($item.Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation') { 'Pending' } else { 'NotActionable' }
+            $expected = if ($item.Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation', 'DeleteNamedLocation') { 'Pending' } else { 'NotActionable' }
             $item.Decision | Should -Be $expected -Because $item.ItemId
         }
     }

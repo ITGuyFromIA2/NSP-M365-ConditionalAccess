@@ -32,6 +32,7 @@
         'Resolve-NSPConditionalAccessPolicy'
         'Set-NSPConditionalAccessCoverageSetting'
         'Set-NSPConditionalAccessPlanDecision'
+        'Start-NSPConditionalAccess'
         'Test-NSPConditionalAccessBackendParity'
         'Test-NSPConditionalAccessDefinition'
         'Test-NSPConditionalAccessTenant'

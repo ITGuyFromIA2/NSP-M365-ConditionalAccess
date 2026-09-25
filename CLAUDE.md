@@ -19,6 +19,9 @@ changing design. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safe
 - **Nothing writes to a tenant outside an approved plan.** Planning and resolution are offline and
   pure. An unresolved reference throws; it is never dropped.
 - New policies are created in report-only. Enforcement is a separate `PromoteState` plan.
+- Adding a user to MFACatchAll restricts their access. The only unattended write path is the
+  scheduled coverage job, which is opt-in, rail-guarded, and limited to coverage items by the
+  session check. Don't add another.
 - Graph scopes come only from `Get-NSPConditionalAccessGraphScopes`.
 - One function per file: `Public\Verb-NSPNoun.ps1`, `Private\*.ps1`. The manifest's
   `FunctionsToExport` must match `Public\`. Exported functions need `.SYNOPSIS` and `.EXAMPLE`.

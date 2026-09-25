@@ -30,5 +30,16 @@
 - Fix: the read-back after a write retries for up to about a minute, because Graph can return the
   pre-update policy for a few seconds. Before, the run reported `NeedsReview` and recorded the
   stale hash.
+- Promotion: `New-NSPConditionalAccessPromotionPlan` (gated report-only to On, or rollback) and
+  `Get-NSPConditionalAccessReportOnlyImpact`. Adds the `AuditLog.Read.All` scope; re-run
+  `Register-NSPConditionalAccessAppRegistration -Execute` once per tenant.
+- Coverage (replaces NSP-ConditionalAccessChecks): `Get-NSPConditionalAccessCoverage`,
+  `New-NSPConditionalAccessCoveragePlan`, `Set-NSPConditionalAccessCoverageSetting`; scheduled
+  mode with `Register-NSPConditionalAccessCoverageApp`, `Install-NSPConditionalAccessCoverageTask`,
+  and `Invoke-NSPConditionalAccessCoverageJob`.
+- TravelMFA: `Add-/Get-/Remove-NSPConditionalAccessTravel`, generated travel and session policies,
+  and ordered retirement. NSP-BASE-GEO-01 v2 excludes travel groups whose policy is On.
+- Planner: owned policies are never matched to another definition.
+- Dashboard: `Start-NSPConditionalAccess` and `Start-NSPConditionalAccess.ps1`.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

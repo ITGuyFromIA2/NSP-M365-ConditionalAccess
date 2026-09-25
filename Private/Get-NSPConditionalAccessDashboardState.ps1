@@ -1,0 +1,53 @@
+function Get-NSPConditionalAccessDashboardState {
+    <#
+    .SYNOPSIS
+        What the dashboard header shows, from local files and the current session only (never a Graph call).
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$TenantId,
+        [string]$ConfigRoot
+    )
+
+    function Get-Latest {
+        param([string]$Kind, [string]$Filter = '*.json')
+        $folder = Get-NSPConditionalAccessLocalPath -Kind $Kind -ConfigRoot $ConfigRoot
+        if ($TenantId) { $folder = Join-Path $folder $TenantId }
+        if (-not (Test-Path -LiteralPath $folder)) { return $null }
+        Get-ChildItem -LiteralPath $folder -Filter $Filter -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    }
+
+    $context = $null
+    if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { $context = Get-MgContext }
+    $profilePath = if ($TenantId) { Join-Path (Get-NSPConditionalAccessLocalPath -Kind TenantProfiles -ConfigRoot $ConfigRoot) "$TenantId.json" } else { $null }
+    $tenantProfile = if ($profilePath -and (Test-Path -LiteralPath $profilePath)) { Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json } else { $null }
+
+    $runs = @()
+    $runFolder = Join-Path (Get-NSPConditionalAccessLocalPath -Kind Runs -ConfigRoot $ConfigRoot) ([string]$TenantId)
+    if ($TenantId -and (Test-Path -LiteralPath $runFolder)) {
+        $runs = @(Get-ChildItem -LiteralPath $runFolder -Filter '*.json' -File | Sort-Object LastWriteTimeUtc -Descending | ForEach-Object {
+                $run = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
+                [pscustomobject]@{ Path = $_.FullName; RunId = $run.RunId; Status = $run.Status; Items = @($run.Items).Count; Updated = $_.LastWriteTime }
+            })
+    }
+    $plan = Get-Latest -Kind Plans
+    $pending = 0
+    if ($plan) { $pending = @((Get-Content -LiteralPath $plan.FullName -Raw | ConvertFrom-Json).Items | Where-Object Decision -eq 'Pending').Count }
+    $job = Get-Latest -Kind Coverage -Filter 'job-*.json'
+
+    [pscustomobject]@{
+        TenantId = $TenantId
+        TenantDomain = if ($tenantProfile) { $tenantProfile.TenantDomain } else { $null }
+        ProfilePath = if ($tenantProfile) { $profilePath } else { $null }
+        Profile = $tenantProfile
+        Context = $context
+        Connected = [bool]($context -and $context.TenantId -eq $TenantId)
+        Inventory = Get-Latest -Kind Inventory
+        Plan = $plan
+        PendingDecisions = $pending
+        Runs = $runs
+        RunsNeedingAttention = @($runs | Where-Object Status -in 'Failed', 'Paused', 'OperatorActionRequired', 'CompletedWithReview', 'InProgress')
+        Impact = Get-Latest -Kind Impact
+        LastCoverageJob = if ($job) { Get-Content -LiteralPath $job.FullName -Raw | ConvertFrom-Json } else { $null }
+    }
+}

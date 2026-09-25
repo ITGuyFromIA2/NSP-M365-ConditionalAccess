@@ -5,10 +5,21 @@ A per-tenant profile binds their symbolic references (groups, breakglass account
 locations) to real object IDs. Every tenant change goes through the same staged flow as
 NSP.M365.IntuneApps: discover, validate, plan, approve, execute one item at a time, record.
 
-**Status:** policy definitions, validation, and offline resolution are in place. Nothing talks to
-a tenant yet, so the working tool is still the legacy wizard under [`Legacy/`](Legacy/README.md).
-The roadmap and decision log are in [PLAN.md](PLAN.md). To write a policy, see
-[docs/PolicyDefinitions.md](docs/PolicyDefinitions.md).
+**Status:** discovery, planning, and execution have run against a dev tenant. Promotion to On,
+TravelMFA, CatchAll coverage (interactive and scheduled), and the dashboard are built and tested
+offline, but have not run in a tenant yet. The legacy wizard under [`Legacy/`](Legacy/README.md)
+stays for reference until Phase 8. The roadmap and decision log are in [PLAN.md](PLAN.md). To
+write a policy, see [docs/PolicyDefinitions.md](docs/PolicyDefinitions.md).
+
+## Dashboard
+
+```powershell
+.\Start-NSPConditionalAccess.ps1            # or: Import-Module .\NSP.M365.ConditionalAccess.psd1; Start-NSPConditionalAccess
+```
+
+Menus: Discover, Tenant profile, Deploy policies, Enforce, Travel, and Coverage, plus [0] for
+the connection and app registration. Every change is a plan reviewed item by item, then a run that
+confirms again per item. The dashboard calls the same commands as below.
 
 ## Requirements
 
@@ -54,6 +65,54 @@ Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
 ```
 
 Before the first run in any tenant, follow [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
+
+### Enforce (report-only to On)
+
+New policies are always created in report-only. Promotion is its own gated plan: only owned
+policies that match their definition, blocked by preflight errors, and warned about a short soak
+or sign-ins they would have blocked.
+
+```powershell
+$impact = Get-NSPConditionalAccessReportOnlyImpact -Days 14 -Save        # needs Entra ID P1
+$plan = New-NSPConditionalAccessPromotionPlan -Inventory $inventory -TenantProfile $profilePath -Impact $impact -Save
+Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
+Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-ADMIN-MFA-01' -Decision Approve
+# then New-/Invoke-NSPConditionalAccessDeploymentRun as above. -TargetState ReportOnly rolls back.
+```
+
+### Travel
+
+```powershell
+Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'CA'                                   # standing allowance
+Add-NSPConditionalAccessTravel -TenantProfile $profilePath -TripName 'Sales Tokyo' -Country 'FR', 'JP' -EndDate '2026-10-30'
+```
+
+Then plan and run: the travel group, any missing country location, the travel policy (report-only),
+and the shared session policy. After the travel policy is promoted to On, the next plan excludes the
+group from NSP-BASE-GEO-01. Trips retire after their end date (or `Remove-NSPConditionalAccessTravel`)
+in the reverse order: GEO-01 first, then the travel policy.
+
+### Coverage (MFACatchAll)
+
+Finds enabled users in none of EnableMFA, RestrictExternal, or MFACatchAll: cloud-only users
+through Graph, AD users (minus the exempt group) through the ActiveDirectory module, or both for a
+hybrid tenant. **Adding to MFACatchAll restricts access**, so every add is reviewed, and a plan
+with an unreadable group or too many adds is held.
+
+```powershell
+$coverage = Get-NSPConditionalAccessCoverage -TenantProfile $profilePath -Save
+$plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Save
+Get-NSPConditionalAccessPlanSummary -Plan $plan.Path | Format-Table -Wrap
+```
+
+Scheduled coverage is opt-in per tenant. It uses a second app with only User.Read.All and
+GroupMember.ReadWrite.All and a certificate on the job host, with a stricter add cap:
+
+```powershell
+Register-NSPConditionalAccessCoverageApp -Execute                        # elevated, on the job host
+Install-NSPConditionalAccessCoverageTask -TenantProfile $profilePath -Execute
+Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath -ScheduledEnabled $false   # kill switch
+```
 
 The profile builder never picks breakglass for you. It lists the accounts that existing policies
 exclude, the directory-sync accounts, and any breakglass-named users, and asks you to sort each

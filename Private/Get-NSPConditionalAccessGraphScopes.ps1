@@ -1,21 +1,31 @@
 function Get-NSPConditionalAccessGraphScopes {
     <#
     .SYNOPSIS
-        The one list of delegated Graph scopes every routine connection in this module requests.
+        The Graph permission lists this module uses: one per app, and no call site builds its own.
     .DESCRIPTION
-        Every call site that connects to Graph uses this list, including the app-registration
-        bootstrap's granted-permissions list. A narrower ad-hoc list at any call site makes
-        whichever action runs first establish a narrow token, and the next action re-prompts
-        (the NSP-IntuneApps lesson; see its Get-NSPGraphRoutineScopes).
+        Operator (default): the delegated scopes every routine connection requests, including the
+        app-registration bootstrap's granted-permissions list. A narrower ad-hoc list at any call
+        site makes whichever action runs first establish a narrow token, and the next action
+        re-prompts (the NSP-IntuneApps lesson; see its Get-NSPGraphRoutineScopes). The signed-in
+        operator also needs the Conditional Access Administrator or Security Administrator role;
+        scopes alone do not authorize policy writes.
 
-        The signed-in operator also needs the Conditional Access Administrator or Security
-        Administrator role; scopes alone do not authorize policy writes.
+        Coverage: the application permissions of the unattended coverage app. It can read users
+        and change group membership, and nothing else. It has no policy access.
     .EXAMPLE
         Connect-MgGraph -Scopes (Get-NSPConditionalAccessGraphScopes)
     #>
     [CmdletBinding()]
     [OutputType([string[]])]
-    param()
+    param(
+        [ValidateSet('Operator', 'Coverage')][string]$Purpose = 'Operator'
+    )
+    if ($Purpose -eq 'Coverage') {
+        return @(
+            'User.Read.All'                    # enabled users, their sync state, checkMemberGroups
+            'GroupMember.ReadWrite.All'        # read coverage group members; add to MFACatchAll's cloud group
+        )
+    }
     @(
         'Policy.Read.All'                      # read policies and named locations
         'Policy.ReadWrite.ConditionalAccess'   # create/update policies and named locations

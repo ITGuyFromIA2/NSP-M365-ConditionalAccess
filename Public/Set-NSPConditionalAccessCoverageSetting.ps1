@@ -16,7 +16,10 @@ function Set-NSPConditionalAccessCoverageSetting {
         [AllowEmptyString()][string]$ExemptGroup,
         [bool]$IncludeGuests,
         [ValidateRange(1, 100000)][int]$MaxAdds,
-        [ValidateRange(1, 100)][int]$MaxAddsPercent
+        [ValidateRange(1, 100)][int]$MaxAddsPercent,
+        # The scheduled job's switch. $false stops the next run; the task can stay registered.
+        [bool]$ScheduledEnabled,
+        [ValidateRange(1, 1000)][int]$ScheduledMaxAdds
     )
 
     $content = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json
@@ -30,6 +33,17 @@ function Set-NSPConditionalAccessCoverageSetting {
     }
     foreach ($name in 'ExemptGroup', 'IncludeGuests', 'MaxAdds', 'MaxAddsPercent') {
         if ($PSBoundParameters.ContainsKey($name)) { $coverage[$name] = $PSBoundParameters[$name] }
+    }
+    if ($PSBoundParameters.ContainsKey('ScheduledEnabled') -or $PSBoundParameters.ContainsKey('ScheduledMaxAdds')) {
+        if (-not $coverage.Scheduled) {
+            if ($ScheduledEnabled) { throw 'Scheduled coverage is not installed for this tenant. Use Install-NSPConditionalAccessCoverageTask.' }
+            $coverage.Scheduled = [pscustomobject]@{ Enabled = $false }
+        }
+        if ($PSBoundParameters.ContainsKey('ScheduledEnabled')) { $coverage.Scheduled | Add-Member -NotePropertyName Enabled -NotePropertyValue $ScheduledEnabled -Force }
+        if ($PSBoundParameters.ContainsKey('ScheduledMaxAdds')) {
+            if ($ScheduledMaxAdds -gt $coverage.MaxAdds) { throw "The scheduled cap ($ScheduledMaxAdds) cannot exceed MaxAdds ($($coverage.MaxAdds))." }
+            $coverage.Scheduled | Add-Member -NotePropertyName MaxAdds -NotePropertyValue $ScheduledMaxAdds -Force
+        }
     }
     $content | Add-Member -NotePropertyName Coverage -NotePropertyValue ([pscustomobject]$coverage) -Force
     if ($PSCmdlet.ShouldProcess($TenantProfile, 'Update coverage settings')) {

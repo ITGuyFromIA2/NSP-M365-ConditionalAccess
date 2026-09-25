@@ -26,6 +26,8 @@ function New-NSPConditionalAccessCoveragePlan {
     param(
         [Parameter(Mandatory)]$Coverage,
         [switch]$AllowLargeChange,
+        # Lowers the profile's MaxAdds for this plan (the scheduled job's stricter cap); never raises it.
+        [ValidateRange(1, 100000)][int]$MaxAdds,
         [switch]$Save,
         [string]$ConfigRoot
     )
@@ -75,9 +77,11 @@ function New-NSPConditionalAccessCoveragePlan {
     }
 
     $count = $items.Count
+    $limit = [int]$settings.MaxAdds
+    if ($PSBoundParameters.ContainsKey('MaxAdds') -and $MaxAdds -lt $limit) { $limit = $MaxAdds }
     $percent = if ($evaluated) { [math]::Round(100 * $count / $evaluated, 1) } else { 0 }
-    if (-not $AllowLargeChange -and ($count -gt $settings.MaxAdds -or $percent -gt $settings.MaxAddsPercent)) {
-        $held.Add("$count add(s) is $percent% of $evaluated evaluated user(s), over the rail ($($settings.MaxAdds) adds or $($settings.MaxAddsPercent)%). This usually means a group read failed or a group is missing. Check the coverage result; for a first run, re-plan with -AllowLargeChange.")
+    if (-not $AllowLargeChange -and ($count -gt $limit -or $percent -gt $settings.MaxAddsPercent)) {
+        $held.Add("$count add(s) is $percent% of $evaluated evaluated user(s), over the rail ($limit adds or $($settings.MaxAddsPercent)%). This usually means a group read failed or a group is missing. Check the coverage result; for a first run, re-plan with -AllowLargeChange.")
     }
     if ($held.Count) {
         foreach ($item in $items) { $item.Action = 'CoverageHeld'; $item.Decision = 'NotActionable'; $item.Warnings = @($held) }

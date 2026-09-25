@@ -48,6 +48,9 @@ function Invoke-NSPConditionalAccessDeploymentRun {
         }
     }
 
+    if ($script:UnattendedCoverage -and @($journal.Items | Where-Object Kind -ne 'Coverage').Count) {
+        throw 'An unattended session runs coverage items only. This run contains other items.'
+    }
     Import-NSPM365Graph
     $context = Assert-NSPConditionalAccessSession -ConfigRoot $ConfigRoot
     if ($context.TenantId -ne $journal.TenantId) {

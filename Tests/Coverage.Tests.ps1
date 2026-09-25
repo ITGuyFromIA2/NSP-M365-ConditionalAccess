@@ -264,3 +264,96 @@ Describe 'Running a coverage plan' {
         @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $script:root)[0].Result | Should -Be 'Skipped'
     }
 }
+
+Describe 'Scheduled coverage' {
+    BeforeEach {
+        Mock Get-NSPConditionalAccessAdCoverageData { Get-AdData } -ModuleName NSP.M365.ConditionalAccess
+        Mock Test-NSPConditionalAccessAdModule { $false } -ModuleName NSP.M365.ConditionalAccess
+        Mock Connect-NSPGraphAppOnly { } -ModuleName NSP.M365.ConditionalAccess
+        Mock Connect-NSPGraph { [pscustomobject]@{ AuthType = 'AppOnly'; ClientId = 'coverage-client'; TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Register-NSPConditionalAccessScheduledTask { } -ModuleName NSP.M365.ConditionalAccess
+        $script:directory = Get-FakeDirectory
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:profilePath = Get-TestProfilePath $script:root
+        function Write-TestCoverageAppRecord {
+            param([int]$CertificateDays = 300)
+            $path = Join-Path $script:root "Config\Local\AppRegistrations\Coverage\$($script:tenantId).json"
+            New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+            @{ TenantId = $script:tenantId; ClientId = 'coverage-client'; CertificateThumbprint = 'ABC123'; CertificateNotAfter = (Get-Date).AddDays($CertificateDays).ToUniversalTime().ToString('o') } |
+                ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
+        }
+        function Invoke-Job { Invoke-NSPConditionalAccessCoverageJob -TenantProfile $script:profilePath -ConfigRoot $script:root }
+    }
+
+    It 'does nothing until the tenant opts in, and still writes a report' {
+        $report = Invoke-Job
+        $report.Status | Should -Be 'Disabled'
+        Test-Path $report.Path | Should -BeTrue
+        Should -Invoke Connect-NSPGraphAppOnly -Times 0 -ModuleName NSP.M365.ConditionalAccess
+        $script:directory.Writes.Count | Should -Be 0
+    }
+
+    It 'installs only when the coverage app is registered, plan-only unless -Execute, and never above MaxAdds' {
+        (Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root).Status | Should -Be 'NotReady'
+        Write-TestCoverageAppRecord
+        $plan = Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root
+        $plan.Status | Should -Be 'PlanOnly'
+        $plan.Command | Should -Match 'Invoke-NSPConditionalAccessCoverageJob'
+        $plan.Notes | Should -Match 'no ActiveDirectory module'
+        Should -Invoke Register-NSPConditionalAccessScheduledTask -Times 0 -ModuleName NSP.M365.ConditionalAccess
+        { Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -MaxAdds 500 } | Should -Throw '*cannot exceed*'
+
+        (Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -Execute -Confirm:$false).Status | Should -Be 'Installed'
+        Should -Invoke Register-NSPConditionalAccessScheduledTask -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $RunAs -eq 'SYSTEM' -and $Arguments -match 'Invoke-NSPConditionalAccessCoverageJob' }
+        $scheduled = (Get-Content $script:profilePath -Raw | ConvertFrom-Json).Coverage.Scheduled
+        $scheduled.Enabled | Should -BeTrue
+        $scheduled.MaxAdds | Should -Be 10
+    }
+
+    It 'runs unattended: adds within the cap as the coverage app, and records who approved' {
+        Write-TestCoverageAppRecord
+        Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -Execute -Confirm:$false | Out-Null
+        $report = Invoke-Job
+        $report.Status | Should -Be 'OperatorActionRequired'
+        @($script:directory.Writes) | Should -Be @('add u-cloud1 -> g-catch-az')
+        @($report.Results | ForEach-Object { "$($_.ItemId)=$($_.Result)" }) | Should -Be @(
+            'cloud:cloud1@contoso.example=Succeeded', 'onprem:jsmith=OperatorActionRequired', 'onprem:bob=OperatorActionRequired')
+        Should -Invoke Connect-NSPGraphAppOnly -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $ClientId -eq 'coverage-client' -and $CertificateThumbprint -eq 'ABC123' }
+        (Get-Content $report.PlanPath -Raw | ConvertFrom-Json).Items[0].DecisionRecord.Note | Should -Match 'scheduled coverage job'
+        InModuleScope NSP.M365.ConditionalAccess { $script:UnattendedCoverage } | Should -BeNullOrEmpty
+    }
+
+    It 'holds everything above the scheduled cap, and stops when switched off' {
+        Write-TestCoverageAppRecord
+        Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -MaxAdds 2 -Execute -Confirm:$false | Out-Null
+        $report = Invoke-Job
+        $report.Status | Should -Be 'Held'
+        $report.Messages | Should -Match 'over the rail \(2 adds'
+        $script:directory.Writes.Count | Should -Be 0
+
+        Set-NSPConditionalAccessCoverageSetting -TenantProfile $script:profilePath -ScheduledEnabled $false -Confirm:$false | Out-Null
+        (Invoke-Job).Status | Should -Be 'Disabled'
+    }
+
+    It 'fails without writing when the session is not the coverage app, and warns before the certificate expires' {
+        Write-TestCoverageAppRecord -CertificateDays 10
+        Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -Execute -Confirm:$false | Out-Null
+        Mock Connect-NSPGraph { [pscustomobject]@{ AuthType = 'Delegated'; ClientId = 'someone-else'; TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        $report = Invoke-Job
+        $report.Status | Should -Be 'Failed'
+        $report.Messages | Should -Match 'not the coverage app'
+        $report.Warnings | Should -Match 'certificate expires'
+        $script:directory.Writes.Count | Should -Be 0
+    }
+
+    It 'refuses to run anything but coverage items in an unattended session' {
+        $journal = Join-Path $script:root 'run.json'
+        @{ RunId = 'r1'; TenantId = $script:tenantId; Path = $null; Items = @(@{ ItemId = 'NSP-BASE-GEO-01'; Kind = 'Policy'; Result = 'Pending'; Stages = @() }) } | ConvertTo-Json -Depth 5 | Set-Content $journal
+        InModuleScope NSP.M365.ConditionalAccess { $script:UnattendedCoverage = @{ ClientId = 'coverage-client'; TenantId = 'x' } }
+        try {
+            { Invoke-NSPConditionalAccessDeploymentRun -Run $journal -Execute -Confirm:$false } | Should -Throw '*coverage items only*'
+        } finally {
+            InModuleScope NSP.M365.ConditionalAccess { $script:UnattendedCoverage = $null }
+        }
+    }
+}

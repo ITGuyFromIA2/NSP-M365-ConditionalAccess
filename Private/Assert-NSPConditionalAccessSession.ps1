@@ -13,6 +13,16 @@ function Assert-NSPConditionalAccessSession {
         [string]$ConfigRoot
     )
 
+    if ($script:UnattendedCoverage) {
+        # Set only by Invoke-NSPConditionalAccessCoverageJob for the length of the job: the
+        # session must be the recorded coverage app, app-only, in the job's tenant.
+        $context = Connect-NSPGraph -Scopes @(Get-NSPConditionalAccessGraphScopes -Purpose Coverage) -Optional
+        if (-not $context -or [string]$context.AuthType -ne 'AppOnly' -or $context.ClientId -ne $script:UnattendedCoverage.ClientId -or $context.TenantId -ne $script:UnattendedCoverage.TenantId) {
+            throw "The unattended session is not the coverage app $($script:UnattendedCoverage.ClientId) signed in app-only to tenant $($script:UnattendedCoverage.TenantId)."
+        }
+        return $context
+    }
+
     $context = Connect-NSPGraph -Scopes @(Get-NSPConditionalAccessGraphScopes) -Optional
     if (-not $context) {
         throw "No Graph session. Run: Connect-NSPConditionalAccessGraph -Tenant '<tenant id or domain>'"

@@ -411,6 +411,21 @@ RestrictExternal, so every add is a reviewed or rail-guarded write.
   coverage group, via `checkMemberGroups`). Otherwise the item is `Skipped`. `AddOnPremMember` adds
   directly when the host has the ActiveDirectory module (the approval covers it). Otherwise it adds
   one line per user to a single generated script for the run.
+- **Scheduled (unattended):** opt-in per tenant.
+  - `Register-NSPConditionalAccessCoverageApp` creates a second, narrow app,
+    `NSP-M365-ConditionalAccess-Coverage`, with application permissions `User.Read.All` and
+    `GroupMember.ReadWrite.All` only; it has no policy access. Its certificate is created on the job
+    host (non-exportable) and renewed by re-running within 30 days of expiry.
+  - `Install-NSPConditionalAccessCoverageTask` (plan-only by default) sets `Coverage.Scheduled`
+    and registers a Windows PowerShell task, SYSTEM by default.
+  - `Invoke-NSPConditionalAccessCoverageJob` auto-approves only within a stricter cap
+    (`Scheduled.MaxAdds`, default 10, never above `MaxAdds`). It never uses `-AllowLargeChange`.
+    Its session must be the coverage app, app-only, and the executor then refuses anything but
+    coverage items.
+  - Every run writes `coverage\<tenant>\job-*.json`; Held and Failed runs exit non-zero.
+  - Kill switch: `Set-NSPConditionalAccessCoverageSetting -ScheduledEnabled $false`.
+  - Not built: e-mailed reports. The old job used `Mail.Send` application permission, which can send
+    as any mailbox, so it needs an Exchange application access policy first; the user decides.
 
 ## Converted-policy follow-ups
 

@@ -24,7 +24,7 @@
     PrivateData = @{
         PSData = @{
             Tags = @('ConditionalAccess', 'Entra', 'MicrosoftGraph', 'M365', 'NSP')
-            ProjectUri = 'https://github.com/ITGuyFromIA2/NSP-ConditionalAccessWizard'
+            ProjectUri = 'https://github.com/ITGuyFromIA2/NSP-ConditionalAccess'
             ReleaseNotes = 'Module skeleton. See PLAN.md for the migration roadmap.'
         }
     }

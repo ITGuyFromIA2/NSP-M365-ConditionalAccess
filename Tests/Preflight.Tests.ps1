@@ -84,7 +84,7 @@ Describe 'Test-NSPConditionalAccessTenant' {
 
     It 'warns when an All-users policy does not exclude a service account' {
         $inventory = Get-TestInventory -Policies @(Get-TestPolicy 'All users MFA' -Exclude 'u-bg')
-        (Get-Rule (Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile)) 'ServiceAccountNotExcluded').Message | Should -Match 'u-sync'
+        (Get-Rule (Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile)) 'ServiceAccountNotExcluded').Message | Should -Match 'service account\(s\): sync\.' -Because 'accounts are named by their profile label, not ID'
     }
 
     It 'checks the breakglass account state' {

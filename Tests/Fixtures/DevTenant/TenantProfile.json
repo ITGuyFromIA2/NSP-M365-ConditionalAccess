@@ -1,0 +1,69 @@
+{
+  "SchemaVersion": 1,
+  "TenantId": "00000000-0000-4000-8000-000000000001",
+  "TenantDomain": "fixture.onmicrosoft.com",
+  "ClientId": "00000000-0000-4000-8000-000000000030",
+  "Hybrid": true,
+  "HomeCountry": "US",
+  "CreatedAtUtc": "2026-09-25T01:39:32.1108099Z",
+  "SourceInventoryCapturedAtUtc": "2026-09-25T01:37:47.471249Z",
+  "BreakGlass": {
+    "Ids": [
+      "00000000-0000-4000-8000-000000000027"
+    ],
+    "Labels": [
+      "breakglass-001@fixture"
+    ]
+  },
+  "ServiceAccounts": {
+    "Ids": [
+      "00000000-0000-4000-8000-000000000007",
+      "00000000-0000-4000-8000-000000000028"
+    ],
+    "Labels": [
+      "user-001@fixture",
+      "user-005@fixture"
+    ]
+  },
+  "Groups": {
+    "EnableMFA": {
+      "Ids": [
+        "00000000-0000-4000-8000-000000000011"
+      ],
+      "Labels": [
+        "Group-EnableO365MFA"
+      ],
+      "Missing": false,
+      "DefaultName": "Group-EnableO365MFA"
+    },
+    "RestrictExternal": {
+      "Ids": [
+        "00000000-0000-4000-8000-000000000003"
+      ],
+      "Labels": [
+        "Group-RestrictExternalAccess"
+      ],
+      "Missing": false,
+      "DefaultName": "Group-RestrictExternalAccess"
+    },
+    "MFACatchAll": {
+      "Ids": [],
+      "Labels": [],
+      "Missing": true,
+      "DefaultName": "Group-MFACatchAll"
+    },
+    "ExternalRegistration": {
+      "Ids": [],
+      "Labels": [],
+      "Missing": true,
+      "DefaultName": "Group-EnableExternalRegistration"
+    }
+  },
+  "NamedLocations": {
+    "Countries": {
+      "US": "00000000-0000-4000-8000-000000000008"
+    },
+    "Named": {}
+  },
+  "MissingCountries": []
+}

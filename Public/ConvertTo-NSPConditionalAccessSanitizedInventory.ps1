@@ -19,6 +19,9 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
           - IP ranges, with documentation ranges (192.0.2.0/24, 2001:db8::/32) keeping the prefix length.
           - SavedPath is dropped.
 
+        With -TenantProfile, the profile is sanitized in the same pass, so its object IDs and
+        labels still match the inventory. The result is then @{ Inventory; TenantProfile }.
+
         The result is checked: if any original GUID, domain, UPN, or replaced name still appears,
         this throws instead of returning. The mapping is never returned or written.
     .EXAMPLE
@@ -27,11 +30,14 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)]$Inventory
+        [Parameter(Mandatory)]$Inventory,
+        $TenantProfile
     )
 
     if ($Inventory -is [string]) { $Inventory = Get-Content -LiteralPath $Inventory -Raw | ConvertFrom-Json }
+    if ($TenantProfile -is [string]) { $TenantProfile = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json }
     $copy = ConvertTo-Json -InputObject $Inventory -Depth 32 | ConvertFrom-Json
+    $profileCopy = if ($TenantProfile) { ConvertTo-Json -InputObject $TenantProfile -Depth 32 | ConvertFrom-Json } else { $null }
 
     function Get-Items { param($Value) @($Value | Where-Object { $null -ne $_ }) }
     $counters = @{}
@@ -53,12 +59,14 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
     }
 
     $slotPatterns = @(Get-NSPConditionalAccessGroupSlot | ForEach-Object Pattern) + 'Group-Travel-*'
+    $groupNames = @{}
     foreach ($group in Get-Items $copy.Groups) {
         $name = [string]$group.displayName
         $base = $name -replace '_azure$', ''
         if (-not @($slotPatterns | Where-Object { $base -like $_ }).Count) {
             $secrets.Add($name)
-            $group.displayName = Get-Next 'group'
+            if (-not $groupNames.ContainsKey($name)) { $groupNames[$name] = Get-Next 'group' }
+            $group.displayName = $groupNames[$name]
         }
     }
 
@@ -103,6 +111,28 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
     foreach ($user in Get-Items $copy.SyncAccounts) { ConvertTo-FixtureUser $user 'Id' 'DisplayName' 'UserPrincipalName' }
     foreach ($user in Get-Items $copy.BreakGlassCandidates) { ConvertTo-FixtureUser $user 'id' 'displayName' 'userPrincipalName' }
 
+    if ($profileCopy) {
+        # Profile labels are UPNs and group names; rewrite them from the same maps so they still
+        # describe the same objects as the inventory.
+        foreach ($kind in 'BreakGlass', 'ServiceAccounts') {
+            $entry = $profileCopy.$kind
+            if (-not $entry) { continue }
+            $ids = @(Get-Items $entry.Ids)
+            foreach ($label in Get-Items $entry.Labels) { $secrets.Add([string]$label) }
+            $entry.Labels = @($ids | ForEach-Object {
+                    if (-not $users.ContainsKey([string]$_)) { $users[[string]$_] = Get-Next 'user' }
+                    "$($users[[string]$_])@fixture"
+                })
+        }
+        if ($profileCopy.Groups) {
+            foreach ($slot in $profileCopy.Groups.PSObject.Properties) {
+                $slot.Value.Labels = @(Get-Items $slot.Value.Labels | ForEach-Object {
+                        if ($groupNames.ContainsKey([string]$_)) { $groupNames[[string]$_] } else { $_ }
+                    })
+            }
+        }
+    }
+
     $domains = @(Get-Items $copy.Organization.verifiedDomains | ForEach-Object { [string]$_.name }) + @([string]$copy.TenantDomain) |
         Where-Object { $_ } | Sort-Object -Unique | Sort-Object Length -Descending
     $domainMap = @{}
@@ -120,7 +150,8 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
         if ($id) { $keepGuids[([string]$id).ToLowerInvariant()] = $true }
     }
     $guidMap = @{}
-    $text = ConvertTo-Json -InputObject $copy -Depth 32 -Compress
+    $bundle = [pscustomobject]@{ Inventory = $copy; TenantProfile = $profileCopy }
+    $text = ConvertTo-Json -InputObject $bundle -Depth 32 -Compress
     $text = [regex]::Replace($text, '(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', {
             param($match)
             $guid = $match.Value.ToLowerInvariant()
@@ -152,5 +183,6 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
     if ($leaks.Count) {
         throw "Sanitization left $($leaks.Count) original identifier(s) in the output; nothing was returned."
     }
-    $text | ConvertFrom-Json
+    $result = $text | ConvertFrom-Json
+    if ($TenantProfile) { $result } else { $result.Inventory }
 }

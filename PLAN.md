@@ -33,7 +33,7 @@ It is folded in at Phase 7 and shares the tenant profile.
 | Topic | Decision |
 |---|---|
 | Module name | `NSP.M365.ConditionalAccess` (siblings: `NSP.M365.IntuneApps`, `NSP.M365.IntuneManager`, `NSP.M365.Graph`) |
-| Folder / repo | `NSP-ConditionalAccess` — rename this repo (history preserved) |
+| Folder / repo | `NSP-ConditionalAccess`: folder and GitHub repo (`ITGuyFromIA2/NSP-ConditionalAccess`, private) renamed 2026-09-24, history preserved |
 | "CA" abbreviation | **Never.** `NSP-CAManager` owns the `*-CA*` noun space, including Graph functions such as `Connect-CAGraph`. Spell out `ConditionalAccess`. Enforced by `Tests/Module.Tests.ps1`. |
 | Repo visibility | Private. Client data already in history (`CAExport.xml`) is not rewritten. Client data is never committed from now on (`.gitignore`, client-data gate in `tools/Test-Repo.ps1`). |
 | Policy naming standard | Display names start with `NSP-{Part2}-{Part3}-NN`, e.g. `NSP-BASE-MFA-01 Require MFA from non-trusted locations`. This is the naming standard, **not** a discovery key. |
@@ -216,7 +216,7 @@ saved-answers screen.
 | 0.5 | `NSP.M365.Graph` minimal: `Connect-NSPGraph` (extracted with its tests), `Invoke-NSPGraphRequest`/`Invoke-NSPGraphCollection`, transports `MgGraphRequest` + `Fake`. Repo `NSP-PoSHToolkits\NSP-Graph`. App-registration bootstrap still to extract. | **Done** |
 | 1 | Module skeleton: manifest, loader, `tools/Test-Repo.ps1`, analyzer settings, Pester module tests, docs | **Done** |
 | 2 | Definitions as data: 11 policies → `Policies/*.psd1` with standard codes; role table; `Get-`/`Test-NSPConditionalAccessDefinition`; offline `Resolve-NSPConditionalAccessPolicy`. Legacy bodies captured (`tools/Export-LegacyParityBodies.ps1`) and **all 11 match** after the documented normalization (`Tests/Parity.Tests.ps1`). | **Done** |
-| 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **In progress.** Done and offline-tested: `Register-NSPGraphAppRegistration` (NSP.M365.Graph) + `Register-NSPConditionalAccessAppRegistration`, `Connect-NSPConditionalAccessGraph`, read-only `Get-NSPConditionalAccessInventory` (including the role-table check). First dev-tenant run succeeded (see findings below). Built and offline-tested since: `{ServiceAccounts}` exclusion kind (all definitions exclude it; parity unaffected); inventory resolves policy-referenced users and detects directory-sync accounts (both sync roles); `New-NSPConditionalAccessTenantProfile` (interactive or parameter-driven; never auto-picks breakglass); `Test-NSPConditionalAccessTenant` preflight; `ConvertTo-NSPConditionalAccessSanitizedInventory` (verified leak-free on the real dev snapshot). Next: second dev-tenant run (inventory, profile, preflight), then commit its sanitized snapshot as a fixture. |
+| 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **In progress.** Done and offline-tested: `Register-NSPGraphAppRegistration` (NSP.M365.Graph) + `Register-NSPConditionalAccessAppRegistration`, `Connect-NSPConditionalAccessGraph`, read-only `Get-NSPConditionalAccessInventory` (including the role-table check). First dev-tenant run succeeded (see findings below). Built and offline-tested since: `{ServiceAccounts}` exclusion kind (all definitions exclude it; parity unaffected); inventory resolves policy-referenced users and detects directory-sync accounts (both sync roles); `New-NSPConditionalAccessTenantProfile` (interactive or parameter-driven; never auto-picks breakglass); `Test-NSPConditionalAccessTenant` preflight; `ConvertTo-NSPConditionalAccessSanitizedInventory` (verified leak-free on the real dev snapshot). Second dev-tenant run done; its snapshot and profile are committed, sanitized together, as `Tests/Fixtures/DevTenant` with regression tests (`Tests/DevTenant.Tests.ps1`). **Phase 3 complete** apart from the optional naming survey. |
 | 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | |
 | 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | |
 | 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | |
@@ -267,6 +267,17 @@ hybrid, so the on-prem group / `_azure` / sync flow can be tested there. Design 
   `CreateGroup` (`_azure`) + `CreateOnPremGroup`.
 - **An app named in a definition can be missing** (Apple Business Manager). The planner must mark those
   policies `BlockedPrerequisite` with the reason, not fail the whole plan.
+
+### Second dev-tenant run (2026-09-24)
+
+- The breakglass name suggestion worked on a newly created breakglass account.
+- **Sync-role detection matters.** The account holding the directory-sync role was *not* the one
+  named like a sync account. The operator also marked the look-alike as a service account, and the
+  preflight caught that the real sync account was not excluded from an All-users block policy.
+- A newly added breakglass account shows as `LockoutRisk` on every enabled legacy block policy until
+  those policies are adopted and updated. That is exactly the work Phase 4 plans.
+- With this profile, 4 of the 11 definitions resolve. The other 7 wait on the two missing group slots or
+  on Apple Business Manager. That's the input for Phase 4's `BlockedPrerequisite` and prerequisite actions.
 
 ## Converted-policy follow-ups
 

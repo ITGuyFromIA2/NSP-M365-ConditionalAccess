@@ -15,5 +15,7 @@
 - Inventory: policy-referenced users (resolved, including deleted ones) and directory-sync accounts.
 - `New-NSPConditionalAccessTenantProfile`, `Test-NSPConditionalAccessTenant` (lockout and
   breakglass preflight), and `ConvertTo-NSPConditionalAccessSanitizedInventory`.
+- The sanitizer handles a tenant profile in the same pass. The first real fixture pair (a sanitized
+  dev-tenant run) is committed with regression tests.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

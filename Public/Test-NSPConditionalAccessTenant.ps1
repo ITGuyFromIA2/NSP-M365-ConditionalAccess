@@ -49,8 +49,15 @@ function Test-NSPConditionalAccessTenant {
     }
 
     $breakGlassIds = @(Get-List (Get-Value $TenantProfile 'BreakGlass') 'Ids')
-    $breakGlassLabels = @(Get-List (Get-Value $TenantProfile 'BreakGlass') 'Labels')
     $serviceIds = @(Get-List (Get-Value $TenantProfile 'ServiceAccounts') 'Ids')
+    $labels = @{}
+    foreach ($kind in 'BreakGlass', 'ServiceAccounts') {
+        $entry = Get-Value $TenantProfile $kind
+        $ids = @(Get-List $entry 'Ids')
+        $names = @(Get-List $entry 'Labels')
+        for ($i = 0; $i -lt $ids.Count; $i++) { if ($i -lt $names.Count -and $names[$i]) { $labels[$ids[$i]] = $names[$i] } }
+    }
+    function Get-Label { param([string]$Id) if ($labels.ContainsKey($Id)) { $labels[$Id] } else { $Id } }
 
     # Known user facts from every user list in the inventory.
     $known = @{}
@@ -64,7 +71,7 @@ function Test-NSPConditionalAccessTenant {
     }
     for ($i = 0; $i -lt $breakGlassIds.Count; $i++) {
         $id = $breakGlassIds[$i]
-        $label = if ($i -lt $breakGlassLabels.Count) { $breakGlassLabels[$i] } else { $id }
+        $label = Get-Label $id
         if (-not $known.ContainsKey($id)) {
             Add-Finding Warning BreakGlassUnverified $label 'Breakglass account does not appear in the inventory; its state could not be checked.'
         } else {
@@ -85,7 +92,7 @@ function Test-NSPConditionalAccessTenant {
         $missingBreakGlass = @($breakGlassIds | Where-Object { $_ -notin $excluded })
         if ($missingBreakGlass.Count) {
             $controls = @(Get-List (Get-Value $policy 'grantControls') 'builtInControls')
-            $who = ($missingBreakGlass | ForEach-Object { $idx = [array]::IndexOf($breakGlassIds, $_); if ($idx -lt $breakGlassLabels.Count) { $breakGlassLabels[$idx] } else { $_ } }) -join ', '
+            $who = ($missingBreakGlass | ForEach-Object { Get-Label $_ }) -join ', '
             if ($controls -contains 'block') {
                 Add-Finding Error LockoutRisk $name "Enabled block policy does not exclude breakglass: $who."
             } else {
@@ -95,7 +102,7 @@ function Test-NSPConditionalAccessTenant {
         if (@(Get-List $users 'includeUsers') -contains 'All') {
             $missingService = @($serviceIds | Where-Object { $_ -notin $excluded })
             if ($missingService.Count) {
-                Add-Finding Warning ServiceAccountNotExcluded $name "Policy applies to All users but does not exclude service account(s): $($missingService -join ', ')."
+                Add-Finding Warning ServiceAccountNotExcluded $name "Policy applies to All users but does not exclude service account(s): $(($missingService | ForEach-Object { Get-Label $_ }) -join ', ')."
             }
         }
     }

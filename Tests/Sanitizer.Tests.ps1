@@ -76,6 +76,30 @@ Describe 'ConvertTo-NSPConditionalAccessSanitizedInventory' {
         $script:result.RoleTemplates[0].displayName | Should -Be 'Global Administrator' -Because "user 'admin' was replaced; 'Administrator' is not a leak"
     }
 
+    It 'sanitizes a tenant profile in the same pass, so its IDs and labels still match the inventory' {
+        $tenantProfile = [pscustomobject]@{
+            TenantId = 'dddddddd-1111-2222-3333-444444444444'
+            TenantDomain = 'contoso.onmicrosoft.com'
+            ClientId = '99999999-aaaa-2222-3333-444444444444'
+            BreakGlass = [pscustomobject]@{ Ids = @('55555555-aaaa-2222-3333-444444444444'); Labels = @("bg01$($at)contoso.onmicrosoft.com") }
+            ServiceAccounts = [pscustomobject]@{ Ids = @($script:adminId); Labels = @("admin$($at)contoso.com") }
+            Groups = [pscustomobject]@{ EnableMFA = [pscustomobject]@{ Ids = @('22222222-aaaa-2222-3333-444444444444', '44444444-aaaa-2222-3333-444444444444'); Labels = @('Group-EnableO365MFA', 'Contoso Finance') } }
+            NamedLocations = [pscustomobject]@{ Countries = [pscustomobject]@{ US = $script:locationId } }
+        }
+        $both = ConvertTo-NSPConditionalAccessSanitizedInventory -Inventory (Get-TestInventory) -TenantProfile $tenantProfile
+        $inventory = $both.Inventory
+        $sanitizedProfile = $both.TenantProfile
+
+        $sanitizedProfile.TenantId | Should -Be $inventory.TenantId
+        $sanitizedProfile.BreakGlass.Ids[0] | Should -Be $inventory.BreakGlassCandidates[0].id
+        $sanitizedProfile.BreakGlass.Labels[0] | Should -Be $inventory.BreakGlassCandidates[0].userPrincipalName
+        $sanitizedProfile.ServiceAccounts.Labels[0] | Should -Be $inventory.ReferencedUsers[0].UserPrincipalName
+        $sanitizedProfile.Groups.EnableMFA.Labels | Should -Be @('Group-EnableO365MFA', $inventory.Groups[2].displayName)
+        $sanitizedProfile.NamedLocations.Countries.US | Should -Be $inventory.NamedLocations[0].id
+        $sanitizedProfile.ClientId | Should -Match '^00000000-0000-4000-8000-'
+        (ConvertTo-Json -InputObject $both -Depth 32) | Should -Not -Match 'contoso'
+    }
+
     It 'passes the repository client-data gate' {
         $gate = '(?i)\\\\[a-z0-9._-]+\\[a-z0-9$._-]+|[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}'
         $script:text | Should -Not -Match $gate

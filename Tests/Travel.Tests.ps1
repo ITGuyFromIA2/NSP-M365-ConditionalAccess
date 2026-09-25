@@ -178,3 +178,43 @@ Describe 'Trips and ownership' {
         (Get-PlanItem $plan 'NSP-ADMIN-MFA-02').Action | Should -Be 'Create' -Because 'the identical live policy is owned by NSP-ADMIN-MFA-01'
     }
 }
+
+Describe 'Test-NSPConditionalAccessTravelOverlap' {
+    BeforeEach {
+        Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        $root = Join-Path $TestDrive ([guid]::NewGuid())
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $script:profilePath = Join-Path $root 'profile.json'
+        Copy-Item (Join-Path $script:fixtures 'TenantProfile.json') $script:profilePath
+        Add-NSPConditionalAccessTravel -TenantProfile $script:profilePath -Country 'FR' -Confirm:$false | Out-Null
+        Add-NSPConditionalAccessTravel -TenantProfile $script:profilePath -TripName 'Asia' -Country 'JP', 'KR' -EndDate (Get-Date).AddDays(9) -Confirm:$false | Out-Null
+        $content = Get-Content $script:profilePath -Raw | ConvertFrom-Json
+        $content.Travel.Entries.FR.Ids = @('g-fr'); $content.Travel.Entries.'TRIP-01'.Ids = @('g-trip', 'g-trip-az')
+        $content | ConvertTo-Json -Depth 20 | Set-Content $script:profilePath
+        $script:members = @{ 'g-fr' = @('u-1', 'u-2'); 'g-trip' = @('u-3'); 'g-trip-az' = @('u-2') }
+        Set-NSPGraphTransport -Name Fake -Responder {
+            param($m, $u)
+            $null = $m
+            if ($u -match 'groups/(?<g>[^/]+)/transitiveMembers') {
+                if ($Matches.g -eq 'g-broken') { throw 'Request_ResourceNotFound' }
+                return @{ value = @($script:members[$Matches.g] | ForEach-Object { @{ id = $_; userPrincipalName = "$_@contoso.example"; displayName = $_ } }) }
+            }
+            throw "unexpected $u"
+        }
+    }
+
+    It 'reports a user in two travel groups, through either of a trip''s groups' {
+        $rows = @(Test-NSPConditionalAccessTravelOverlap -TenantProfile $script:profilePath)
+        $rows.Count | Should -Be 1
+        $rows[0].UserId | Should -Be 'u-2'
+        $rows[0].Entries | Should -Be 'FR, TRIP-01'
+        $rows[0].Message | Should -Match 'FR allows FR; TRIP-01 allows JP\+KR'
+    }
+
+    It 'throws rather than report a partial answer as clean' {
+        $content = Get-Content $script:profilePath -Raw | ConvertFrom-Json
+        $content.Travel.Entries.FR.Ids = @('g-broken')
+        $content | ConvertTo-Json -Depth 20 | Set-Content $script:profilePath
+        { Test-NSPConditionalAccessTravelOverlap -TenantProfile $script:profilePath } | Should -Throw
+    }
+}

@@ -26,6 +26,7 @@
         'New-NSPConditionalAccessDeploymentRun'
         'New-NSPConditionalAccessPromotionPlan'
         'New-NSPConditionalAccessTenantProfile'
+        'New-NSPConditionalAccessUndoPlan'
         'Register-NSPConditionalAccessAppRegistration'
         'Register-NSPConditionalAccessCoverageApp'
         'Remove-NSPConditionalAccessTravel'
@@ -36,6 +37,7 @@
         'Test-NSPConditionalAccessBackendParity'
         'Test-NSPConditionalAccessDefinition'
         'Test-NSPConditionalAccessTenant'
+        'Test-NSPConditionalAccessTravelOverlap'
     )
     CmdletsToExport = @()
     VariablesToExport = @()

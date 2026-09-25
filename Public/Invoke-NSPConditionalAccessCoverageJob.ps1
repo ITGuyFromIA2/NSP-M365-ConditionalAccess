@@ -67,6 +67,13 @@ function Invoke-NSPConditionalAccessCoverageJob {
             $script:UnattendedCoverage = @{ ClientId = $record.ClientId; TenantId = $tenantId }
         }
 
+        if ($sides -contains 'Cloud') {
+            try {
+                foreach ($overlap in @(Test-NSPConditionalAccessTravelOverlap -TenantProfile $content -ConfigRoot $ConfigRoot)) {
+                    $report.Warnings.Add("Travel overlap: $($overlap.UserPrincipalName). $($overlap.Message)")
+                }
+            } catch { $report.Warnings.Add("The travel overlap check could not run: $_") }
+        }
         $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $TenantProfile -Side $sides -Save -ConfigRoot $ConfigRoot
         $report.CoveragePath = $coverage.Path
         $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -MaxAdds $maxAdds -Save -ConfigRoot $ConfigRoot

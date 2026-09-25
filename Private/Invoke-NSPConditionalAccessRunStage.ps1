@@ -92,7 +92,12 @@ function Invoke-NSPConditionalAccessRunStage {
         if ($conditions.Contains('clientAppTypes')) { $out['clientAppTypes'] = @($conditions['clientAppTypes']) }
         $out['signInRiskLevels'] = @()
         if ($conditions.Contains('signInRiskLevels')) { $out['signInRiskLevels'] = @($conditions['signInRiskLevels']) }
-        if ($ForPatch) { $out['devices'] = $null }
+        if ($ForPatch) {
+            # Definitions have no device filter, so a PATCH clears it, unless the body carries one
+            # (an undo restoring a policy's earlier state).
+            $out['devices'] = $null
+            if ($conditions.Contains('devices')) { $out['devices'] = $conditions['devices'] }
+        }
 
         $body = [ordered]@{ displayName = $desired['displayName'] }
         if (-not $ForPatch) { $body['state'] = $desired['state'] }
@@ -133,6 +138,8 @@ function Invoke-NSPConditionalAccessRunStage {
                 if (-not $live) { throw "Policy $($Item.LiveObjectId) no longer exists. Re-plan." }
                 $hash = Get-PolicyHash $live
                 Add-ItemValue LiveDisplayName (Get-Value $live 'displayName')
+                # The policy as it was before this run touched it, for New-NSPConditionalAccessUndoPlan.
+                if (-not $Item.PSObject.Properties['PreviousBody']) { Add-ItemValue PreviousBody $live }
                 if ($hash -eq $Item.LiveHash) { return 'Live policy is unchanged since the plan.' }
                 if ($hash -eq $Item.DesiredHash -and (Get-Value $live 'displayName') -ceq $desiredName) {
                     Add-ItemValue AlreadyApplied $true
@@ -150,6 +157,11 @@ function Invoke-NSPConditionalAccessRunStage {
                     return "Cloud group '$desiredName' already exists ($($Item.ObjectId)); it will be bound, not recreated."
                 }
                 return 'No group with this name exists.'
+            }
+            if ($Item.Action -eq 'UndoDeleteNamedLocation') {
+                # Restoring a deleted duplicate recreates a duplicate by design; only a resumed run is checked.
+                if ($Item.ObjectId) { return "Recreated earlier in this run: $($Item.ObjectId)." }
+                return "Will recreate '$desiredName'."
             }
             if ($Item.Action -eq 'CreateNamedLocation') {
                 if ($Item.ObjectId) { return "Created earlier in this run: $($Item.ObjectId)." }
@@ -282,6 +294,7 @@ function Invoke-NSPConditionalAccessRunStage {
                     $locationId -in @(@(Get-Value $locations 'includeLocations') + @(Get-Value $locations 'excludeLocations'))
                 } | ForEach-Object { Get-Value $_ 'displayName' })
             if ($users.Count) { throw "Named location '$(Get-Value $location 'displayName')' is used by: $($users -join ', '). Nothing was deleted." }
+            if (-not $Item.PSObject.Properties['PreviousBody']) { Add-ItemValue PreviousBody $location }
             return 'No policy references it.'
         }
         'DeleteNamedLocation' {
@@ -306,6 +319,7 @@ function Invoke-NSPConditionalAccessRunStage {
             $live = Get-LivePolicy $Item.LiveObjectId
             if (-not $live) { Add-ItemValue AlreadyApplied $true; return 'The travel policy is already gone.' }
             if ((Get-PolicyHash $live) -ne $Item.LiveHash) { throw "Policy '$(Get-Value $live 'displayName')' changed since the plan. Nothing was deleted. Re-plan." }
+            if (-not $Item.PSObject.Properties['PreviousBody']) { Add-ItemValue PreviousBody $live }
             return 'No other policy excludes the travel group; the travel policy is unchanged.'
         }
         'DeletePolicy' {
@@ -320,6 +334,58 @@ function Invoke-NSPConditionalAccessRunStage {
             if (-not $travelKey) { return "Removed the ownership record for $($Item.DefinitionId)." }
             Add-ItemValue Notes @(@($Item.Notes) + "Delete the travel group for '$travelKey' when it is no longer needed (on-premises too, in a hybrid tenant).")
             return "Removed travel entry '$travelKey' and its ownership record."
+        }
+        'ForgetOwnership' {
+            Remove-NSPConditionalAccessTravelRecord -TenantId $Run.TenantId -ProfilePath $Run.ProfilePath -DefinitionId $Item.DefinitionId -ConfigRoot $ConfigRoot -Confirm:$false
+            return "$($Item.DefinitionId) no longer owns a policy; the next plan matches it afresh."
+        }
+        'VerifyUnusedGroup' {
+            $groupId = Get-Value $Item.DesiredBody 'id'
+            $group = try { Invoke-NSPGraphRequest -Uri "groups/$groupId`?`$select=id,displayName" } catch { if (Test-NotFound $_) { $null } else { throw } }
+            if (-not $group) { Add-ItemValue AlreadyApplied $true; return 'The group is already gone.' }
+            $users = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object {
+                    $userCondition = Get-Value (Get-Value $_ 'conditions') 'users'
+                    $groupId -in @(@(Get-Value $userCondition 'includeGroups') + @(Get-Value $userCondition 'excludeGroups'))
+                } | ForEach-Object { Get-Value $_ 'displayName' })
+            if ($users.Count) { throw "Group '$(Get-Value $group 'displayName')' is used by: $($users -join ', '). Undo or re-plan those first. Nothing was deleted." }
+            return 'No policy references the group.'
+        }
+        'DeleteGroup' {
+            if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Nothing to delete.' }
+            $groupId = Get-Value $Item.DesiredBody 'id'
+            try { Invoke-NSPGraphRequest -Method DELETE -Uri "groups/$groupId" | Out-Null } catch { if (-not (Test-NotFound $_)) { throw } }
+            return "Deleted group $groupId (it stays restorable from deleted items for 30 days)."
+        }
+        'UnbindProfile' {
+            Remove-NSPConditionalAccessProfileBinding -ProfilePath $Run.ProfilePath -Kind (Get-Value $Item.DesiredBody 'bindKind') -Key (Get-Value $Item.DesiredBody 'key') -ObjectId (Get-Value $Item.DesiredBody 'id') -Confirm:$false
+            return "Removed $(Get-Value $Item.DesiredBody 'id') from $(Get-Value $Item.DesiredBody 'bindKind') $(Get-Value $Item.DesiredBody 'key') in the tenant profile."
+        }
+        'RemoveMember' {
+            $groupId = Get-Value $Item.DesiredBody 'groupId'
+            $userId = Get-Value $Item.DesiredBody 'userId'
+            try { Invoke-NSPGraphRequest -Method DELETE -Uri "groups/$groupId/members/$userId/`$ref" | Out-Null } catch { if (-not (Test-NotFound $_)) { throw } }
+            return "Removed from $(Get-Value $Item.DesiredBody 'groupName')."
+        }
+        'RemoveOnPremMember' {
+            $groupIdentity = Get-Value $Item.DesiredBody 'groupIdentity'
+            $userIdentity = Get-Value $Item.DesiredBody 'objectGuid'
+            if (-not $userIdentity) { $userIdentity = Get-Value $Item.DesiredBody 'samAccountName' }
+            if (Test-NSPConditionalAccessAdModule) {
+                Remove-NSPConditionalAccessAdGroupMember -GroupIdentity $groupIdentity -UserIdentity $userIdentity -Confirm:$false | Out-Null
+                return "Removed from $(Get-Value $Item.DesiredBody 'groupName') in Active Directory. The cloud follows at the next sync."
+            }
+            $folder = Join-Path (Split-Path -Parent $Run.Path) "$($Run.RunId)-onprem"
+            $script = Join-Path $folder 'Remove-MFACatchAllMembers.ps1'
+            if (-not (Test-Path -LiteralPath $script)) {
+                New-Item -ItemType Directory -Path $folder -Force | Out-Null
+                @('# Generated by NSP.M365.ConditionalAccess (undo). Run on a domain controller or a host with the ActiveDirectory module.', 'Import-Module ActiveDirectory -ErrorAction Stop') |
+                    Set-Content -LiteralPath $script -Encoding UTF8
+            }
+            "Remove-ADGroupMember -Identity '$($groupIdentity -replace "'", "''")' -Members '$($userIdentity -replace "'", "''")' -Confirm:`$false   # $(Get-Value $Item.DesiredBody 'samAccountName')" |
+                Add-Content -LiteralPath $script -Encoding UTF8
+            Add-ItemValue Result 'OperatorActionRequired'
+            Add-ItemValue Notes @(@($Item.Notes) + "Run $script on-premises.")
+            return "No ActiveDirectory module on this host. Added to $script for the operator to run."
         }
         'VerifyMember' {
             # Re-check just before writing: the user may have been disabled or covered since the plan.
@@ -349,6 +415,7 @@ function Invoke-NSPConditionalAccessRunStage {
                 if ("$_" -notmatch 'already exist') { throw }
                 return "Already a member of $(Get-Value $Item.DesiredBody 'groupName')."
             }
+            Add-ItemValue Added $true
             return "Added to $(Get-Value $Item.DesiredBody 'groupName')."
         }
         'AddOnPremMember' {
@@ -357,6 +424,7 @@ function Invoke-NSPConditionalAccessRunStage {
             if (-not $userIdentity) { $userIdentity = Get-Value $Item.DesiredBody 'samAccountName' }
             if (Test-NSPConditionalAccessAdModule) {
                 $outcome = Add-NSPConditionalAccessAdGroupMember -GroupIdentity $groupIdentity -UserIdentity $userIdentity -Confirm:$false
+                if ($outcome -eq 'Added') { Add-ItemValue Added $true }
                 return "$(if ($outcome -eq 'AlreadyMember') { 'Already a member of' } else { 'Added to' }) $(Get-Value $Item.DesiredBody 'groupName') in Active Directory. It reaches the cloud at the next sync."
             }
             # No ActiveDirectory module here: one script per run collects every on-premises add.

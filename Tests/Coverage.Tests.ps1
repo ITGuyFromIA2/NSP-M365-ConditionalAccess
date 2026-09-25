@@ -61,6 +61,11 @@ BeforeAll {
                 $state.Groups[$Matches.g].members = @($state.Groups[$Matches.g].members) + $userId
                 return $null
             }
+            if ($Method -eq 'DELETE' -and $path -match '^groups/(?<g>[^/]+)/members/(?<u>[^/]+)/\$ref$') {
+                $state.Writes.Add("remove $($Matches.u) <- $($Matches.g)")
+                $state.Groups[$Matches.g].members = @($state.Groups[$Matches.g].members | Where-Object { $_ -ne $Matches.u })
+                return $null
+            }
             if ($Method -eq 'POST' -and $path -match '^users/(?<u>[^/]+)/checkMemberGroups$') {
                 return @{ value = @($Body.groupIds | Where-Object { $state.Groups[$_].members -contains $Matches.u }) }
             }
@@ -250,6 +255,20 @@ Describe 'Running a coverage plan' {
         $summary = @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $script:root)
         @($summary | Where-Object Result -ne 'Succeeded').Count | Should -Be 0
         Should -Invoke Add-NSPConditionalAccessAdGroupMember -Times 2 -Exactly -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $GroupIdentity -eq 'S-1-5-21-1-1003' }
+    }
+
+    It 'undoes only the adds this run made: cloud through Graph, on-premises through a script' {
+        $script:directory.Groups['g-catch-az'].members = @()
+        $run = Get-ApprovedCoverageRun
+        Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $script:root | Out-Null
+        $undo = New-NSPConditionalAccessUndoPlan -Run $run.Path -Save -ConfigRoot $script:root
+        @($undo.Items | ForEach-Object { "$($_.ItemId)=$($_.Action)" }) | Should -Be @(
+            'undo:onprem:bob=NotUndoable', 'undo:onprem:jsmith=NotUndoable', 'undo:cloud:cloud1@contoso.example=UndoAddMember')
+        Set-NSPConditionalAccessPlanDecision -Plan $undo.Path -ItemId 'undo:*' -Decision Approve -Confirm:$false | Out-Null
+        $undoRun = New-NSPConditionalAccessDeploymentRun -Plan $undo.Path -TenantProfile $script:profilePath -ConfigRoot $script:root
+        Invoke-NSPConditionalAccessDeploymentRun -Run $undoRun.Path -Execute -Confirm:$false -ConfigRoot $script:root | Out-Null
+        @($script:directory.Writes)[-1] | Should -Be 'remove u-cloud1 <- g-catch-az'
+        $script:directory.Groups['g-catch-az'].members | Should -Not -Contain 'u-cloud1'
     }
 
     It 'skips a user who was disabled or covered after the plan was made' {

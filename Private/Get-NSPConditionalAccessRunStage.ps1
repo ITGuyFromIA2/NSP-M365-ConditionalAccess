@@ -24,6 +24,16 @@ function Get-NSPConditionalAccessRunStage {
         'BindSyncedGroup' { @('VerifySyncedGroup', 'BindProfile') }
         'DeleteNamedLocation' { @('VerifyUnreferenced', 'DeleteNamedLocation') }
         'AddCloudMember' { @('VerifyMember', 'AddMember') }
+        # Undo (New-NSPConditionalAccessUndoPlan). Each re-checks the tenant before writing.
+        'UndoCreatePolicy' { @('VerifyTarget', 'DeletePolicy', 'ForgetOwnership') }
+        'UndoAdopt' { @('VerifyTarget', 'PatchPolicy', 'ConfirmApplied', 'ForgetOwnership') }
+        'UndoUpdate' { @('VerifyTarget', 'PatchPolicy', 'ConfirmApplied', 'RecordOwnership') }
+        'UndoCreateGroup' { @('VerifyUnusedGroup', 'DeleteGroup', 'UnbindProfile') }
+        'UndoCreateNamedLocation' { @('VerifyUnreferenced', 'DeleteNamedLocation', 'UnbindProfile') }
+        'UndoBind' { @('UnbindProfile') }
+        'UndoDeleteNamedLocation' { @('VerifyTarget', 'CreateNamedLocation') }
+        'UndoAddMember' { @('RemoveMember') }
+        'UndoAddOnPremMember' { @('RemoveOnPremMember') }
         'AddOnPremMember' { @('AddOnPremMember') }
         default { throw "Action '$Action' cannot be executed." }
     }

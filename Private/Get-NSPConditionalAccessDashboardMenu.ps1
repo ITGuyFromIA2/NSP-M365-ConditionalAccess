@@ -106,6 +106,17 @@ function Get-NSPConditionalAccessDashboardMenu {
                         if ($run) { Invoke-NSPConditionalAccessDashboardRun -RunPath $run }
                     }
                 }
+                @{ Id = 'Undo'; Label = 'Undo a run (reviewed like any plan)'; Color = 'Yellow'; Action = {
+                        param($s)
+                        if (-not @($s.State.Runs).Count) { Write-NSPConsoleLine 'No runs yet.' -Role Muted; return }
+                        $run = Read-NSPChoice -Prompt 'Run to undo' -Choices @($s.State.Runs | Select-Object -First 15 | ForEach-Object { [pscustomobject]@{ Label = "$($_.RunId) ($($_.Status), $($_.Items) item(s))"; Value = $_.Path } })
+                        if (-not $run) { return }
+                        $plan = New-NSPConditionalAccessUndoPlan -Run $run -Save -ConfigRoot $s.ConfigRoot
+                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path) -and (Read-NSPConfirm -Prompt 'Run the approved undo items now?')) {
+                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path
+                        }
+                    }
+                }
             )
         }
         '4' = @{
@@ -150,6 +161,13 @@ function Get-NSPConditionalAccessDashboardMenu {
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $entries = @(Get-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath)
                         if ($entries.Count) { $entries | Format-Table -Wrap | Out-Host } else { Write-NSPConsoleLine 'No travel entries.' -Role Muted }
+                    }
+                }
+                @{ Id = 'TravelOverlap'; Label = 'Check for travelers in more than one travel group'; Action = {
+                        param($s)
+                        Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                        $rows = @(Test-NSPConditionalAccessTravelOverlap -TenantProfile $s.State.ProfilePath -ConfigRoot $s.ConfigRoot)
+                        if ($rows.Count) { $rows | Format-Table UserPrincipalName, Entries, Message -Wrap | Out-Host } else { Write-NSPConsoleLine 'No traveler is in more than one travel group.' -Role Success }
                     }
                 }
                 @{ Id = 'AddCountry'; Label = 'Allow a country (standing travel group)'; Action = {

@@ -267,10 +267,10 @@ dev tenant; `docs/Operations.md` has the commands.
 |---|---|
 | Registration, connect, inventory, profile, preflight | Live (2026-09-24) |
 | Create and adopt (PATCH), read-back with retry | Live (2026-09-25) |
-| Adoption that removes a session control (`sessionControls: null`), NSP-BASE-MFA-01 | Run 2026-09-25 with the old code; the re-inventory result is still to confirm |
-| `AuditLog.Read.All` top-up (re-run registration once per tenant) | Pending |
-| Report-only impact and a promotion to On (NSP-ADMIN-MFA-01 is the candidate) | Pending |
-| Undo of a run | Pending (a dev-tenant undo of the promotion is a good first test) |
+| Adoption that removes a session control (`sessionControls: null`), NSP-BASE-MFA-01 | Live (2026-10-01: re-inventory plans NoChange) |
+| `AuditLog.Read.All` top-up (re-run registration once per tenant) | Live (2026-10-01); the dashboard now signs back in as the tool's app afterwards |
+| Report-only impact and a promotion to On (NSP-ADMIN-MFA-01) | Live (2026-10-01) |
+| Undo of a run | Live (2026-10-01: undo of the NSP-ADMIN-MFA-01 promotion) |
 | Group creation (`_azure`), on-prem script, sync, `BindSyncedGroup` | Pending |
 | Orphan named location cleanup (four US duplicates in the dev tenant) | Pending |
 | Travel: country entry end to end, then retirement | Pending |

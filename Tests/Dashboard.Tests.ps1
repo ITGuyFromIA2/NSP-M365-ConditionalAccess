@@ -72,7 +72,7 @@ Describe 'Dashboard definition' {
         $tasks = @(InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardTask })
         $menu = InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardMenu }
         $items = @($tasks) + @($menu.Values | ForEach-Object { $_.Items } | ForEach-Object { [pscustomobject]$_ })
-        $tasks.Count | Should -Be 8
+        $tasks.Count | Should -Be 9
         @($items | ForEach-Object { $_.Id } | Select-Object -Unique).Count | Should -Be $items.Count
         foreach ($item in $items) {
             $item.Label | Should -Not -BeNullOrEmpty
@@ -258,6 +258,41 @@ Describe 'Trusted locations task' {
         $found.Source | Should -Be 'https://ifconfig.me/ip'
         Mock Invoke-RestMethod { 'not an address' } -ModuleName NSP.M365.ConditionalAccess
         InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessPublicAddress -TimeoutSeconds 1 } | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Bulk add task' {
+    BeforeEach { Use-Output }
+
+    It 'adds everyone in no MFA group to EnableMFA, limited to the email domains chosen' {
+        $config = Initialize-ConfigRoot
+        $tenantId = $script:tenantId
+        Mock Get-NSPConditionalAccessCoverage {
+            [pscustomobject]@{
+                TenantId = $tenantId; TenantDomain = 'contoso.example'; CapturedAtUtc = (Get-Date).ToString('o'); TargetSlot = $TargetSlot
+                Settings = [pscustomobject]@{ MaxAdds = 2; MaxAddsPercent = 10 }; ActiveDirectory = $null
+                Cloud = [pscustomobject]@{
+                    Evaluated = $true; Errors = @(); UsersEvaluated = 40; TargetProblem = $null; CoverageGroupIds = @('g1')
+                    TargetGroup = [pscustomobject]@{ Id = 'g-mfa-az'; DisplayName = 'Group-EnableO365MFA_azure' }
+                    OnPremTargetGroup = $null; SyncedUncovered = @()
+                    Uncovered = @(
+                        [pscustomobject]@{ Id = 'u1'; UserPrincipalName = 'ana@acquired.example'; DisplayName = 'Ana' }
+                        [pscustomobject]@{ Id = 'u2'; UserPrincipalName = 'ben@acquired.example'; DisplayName = 'Ben' }
+                        [pscustomobject]@{ Id = 'u3'; UserPrincipalName = 'cy@contoso.example'; DisplayName = 'Cy' }
+                    )
+                }
+            }
+        } -ModuleName NSP.M365.ConditionalAccess
+        $script:typed = [System.Collections.Generic.Queue[string]]::new(); '1', '' | ForEach-Object { $script:typed.Enqueue($_) }
+        Mock Read-NSPConditionalAccessText { if ($script:typed.Count) { $script:typed.Dequeue() } else { '' } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Invoke-NSPConditionalAccessPlanReview { $script:reviewed = @($Focus); 0 } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('BulkAdd', 'EnableMFA', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+
+        Should -Invoke Get-NSPConditionalAccessCoverage -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $TargetSlot -eq 'EnableMFA' }
+        $script:reviewed | Should -Be @('cloud:ana@acquired.example', 'cloud:ben@acquired.example') -Because 'only the chosen domain is reviewed'
+        Get-Screen | Should -Match 'acquired\.example\s+2 user\(s\)'
+        Get-Screen | Should -Not -Match 'Held:' -Because 'a bulk add lifts the size rail (3 adds over a cap of 2)'
     }
 }
 

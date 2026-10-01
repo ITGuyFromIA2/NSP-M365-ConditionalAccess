@@ -1,13 +1,14 @@
 function New-NSPConditionalAccessCoveragePlan {
     <#
     .SYNOPSIS
-        Offline: turns a coverage result into one reviewable item per user to add to MFACatchAll.
+        Offline: turns a coverage result into one reviewable item per user to add to its target group (MFACatchAll, or EnableMFA at onboarding).
     .DESCRIPTION
-        Adding a user to MFACatchAll restricts their access, so each add is its own item:
-          - AddCloudMember: a cloud-only user, added to the MFACatchAll slot's cloud-only group.
+        Adding a user to MFACatchAll or EnableMFA restricts their access, so each add is its own
+        item. The target is the coverage result's TargetSlot:
+          - AddCloudMember: a cloud-only user, added to the target slot's cloud-only group.
           - AddOnPremMember: an AD user (from the ActiveDirectory side), or a synced user the Cloud
             side found uncovered when the ActiveDirectory side was not run. Added to the
-            on-premises MFACatchAll: directly when the run host has the ActiveDirectory module,
+            target slot's on-premises group: directly when the run host has the ActiveDirectory module,
             otherwise through a generated script.
 
         Rails. The whole plan is held (every item CoverageHeld, nothing decidable) when:
@@ -34,6 +35,9 @@ function New-NSPConditionalAccessCoveragePlan {
 
     if ($Coverage -is [string]) { $Coverage = Get-Content -LiteralPath $Coverage -Raw | ConvertFrom-Json }
     $settings = $Coverage.Settings
+    $targetSlot = if ($Coverage.PSObject.Properties['TargetSlot'] -and $Coverage.TargetSlot) { [string]$Coverage.TargetSlot } else { 'MFACatchAll' }
+    # What being in the target group means for the user, for each item's reason.
+    $effect = if ($targetSlot -eq 'EnableMFA') { 'They must use MFA when signing in away from the office (NSP-BASE-MFA-01).' } else { 'MFA on mobile devices and for Intune (the INTUNE policies).' }
     $items = [System.Collections.Generic.List[object]]::new()
     $held = [System.Collections.Generic.List[string]]::new()
     function Add-PlanItem {
@@ -52,12 +56,29 @@ function New-NSPConditionalAccessCoveragePlan {
     if ($cloud) {
         if (-not $cloud.Evaluated) { $held.Add("The Cloud side could not be evaluated: $(@($cloud.Errors) -join ' ')") }
         $evaluated = [math]::Max($evaluated, [int]$cloud.UsersEvaluated)
-        if (@($cloud.Uncovered).Count -and -not $cloud.TargetGroup) { $held.Add("Cloud-only users are uncovered, but: $($cloud.TargetProblem)") }
-        foreach ($user in @($cloud.Uncovered)) {
+        $cloudUsers = @($cloud.Uncovered)
+        if ($cloudUsers.Count -and -not $cloud.TargetGroup) {
+            if ($targetSlot -eq 'MFACatchAll') { $held.Add("Cloud-only users are uncovered, but: $($cloud.TargetProblem)") }
+            else {
+                # A bulk add to an on-premises EnableMFA cannot take cloud-only users; list them
+                # instead of holding everyone else.
+                foreach ($user in $cloudUsers) {
+                    $items.Add([pscustomobject][ordered]@{
+                            ItemId = "cloud:$($user.UserPrincipalName)"; Kind = 'Coverage'; Action = 'CoverageSkipped'; Decision = 'NotActionable'
+                            DefinitionId = $null; DisplayName = $user.UserPrincipalName; Confidence = $null; Score = $null
+                            LiveObjectId = $null; LiveDisplayName = $null; LiveState = $null; DependsOn = @()
+                            Reason = "Cloud-only user '$($user.DisplayName)' was not added: $($cloud.TargetProblem) Add them by hand, or to MFACatchAll."
+                            Differences = @(); Warnings = @(); DesiredBody = [ordered]@{ userPrincipalName = $user.UserPrincipalName }; DesiredHash = $null; LiveHash = $null
+                        })
+                }
+                $cloudUsers = @()
+            }
+        }
+        foreach ($user in $cloudUsers) {
             Add-PlanItem "cloud:$($user.UserPrincipalName)" 'AddCloudMember' "$($user.UserPrincipalName) -> $($cloud.TargetGroup.DisplayName)" ([ordered]@{
                     groupId = $cloud.TargetGroup.Id; groupName = $cloud.TargetGroup.DisplayName; userId = $user.Id; userPrincipalName = $user.UserPrincipalName
                     coverageGroupIds = @($cloud.CoverageGroupIds)
-                }) "Cloud-only user '$($user.DisplayName)' is in no coverage group. Adding to $($cloud.TargetGroup.DisplayName) restricts their access."
+                }) "Cloud-only user '$($user.DisplayName)' is in no coverage group. Adding to $($cloud.TargetGroup.DisplayName) restricts their access: $effect"
         }
     }
     if ($ad) {
@@ -65,18 +86,18 @@ function New-NSPConditionalAccessCoveragePlan {
         $evaluated = [math]::Max($evaluated, [int]$ad.UsersEvaluated)
         foreach ($user in @($ad.Uncovered)) {
             Add-PlanItem "onprem:$($user.SamAccountName)" 'AddOnPremMember' "$($user.SamAccountName) -> $($ad.TargetGroup.Name) (on-premises)" ([ordered]@{
-                    groupIdentity = $ad.TargetGroup.Identity; groupName = $ad.TargetGroup.Name; samAccountName = $user.SamAccountName; objectGuid = $user.ObjectGuid
-                }) "AD user '$($user.DisplayName)' is in no coverage group and not exempt. Adding to $($ad.TargetGroup.Name) restricts their access once synced."
+                    groupIdentity = $ad.TargetGroup.Identity; groupName = $ad.TargetGroup.Name; samAccountName = $user.SamAccountName; objectGuid = $user.ObjectGuid; userPrincipalName = $user.UserPrincipalName
+                }) "AD user '$($user.DisplayName)' is in no coverage group and not exempt. Adding to $($ad.TargetGroup.Name) restricts their access once synced: $effect"
         }
     } elseif ($cloud -and @($cloud.SyncedUncovered).Count) {
         foreach ($user in @($cloud.SyncedUncovered)) {
             Add-PlanItem "onprem:$($user.SamAccountName)" 'AddOnPremMember' "$($user.SamAccountName) -> $($cloud.OnPremTargetGroup.Name) (on-premises)" ([ordered]@{
-                    groupIdentity = $cloud.OnPremTargetGroup.Identity; groupName = $cloud.OnPremTargetGroup.Name; samAccountName = $user.SamAccountName; objectGuid = $null
+                    groupIdentity = $cloud.OnPremTargetGroup.Identity; groupName = $cloud.OnPremTargetGroup.Name; samAccountName = $user.SamAccountName; objectGuid = $null; userPrincipalName = $user.UserPrincipalName
                 }) "Synced user '$($user.DisplayName)' is in no coverage group (seen from the cloud; the ActiveDirectory side was not run). Their membership comes from AD."
         }
     }
 
-    $count = $items.Count
+    $count = @($items | Where-Object { $_.Action -ne 'CoverageSkipped' }).Count
     $limit = [int]$settings.MaxAdds
     if ($PSBoundParameters.ContainsKey('MaxAdds') -and $MaxAdds -lt $limit) { $limit = $MaxAdds }
     $percent = if ($evaluated) { [math]::Round(100 * $count / $evaluated, 1) } else { 0 }
@@ -95,6 +116,7 @@ function New-NSPConditionalAccessCoveragePlan {
         TenantId = $Coverage.TenantId
         TenantDomain = $Coverage.TenantDomain
         CoverageCapturedAtUtc = $Coverage.CapturedAtUtc
+        TargetSlot = $targetSlot
         Held = @($held)
         Items = $items.ToArray()
         Path = $null

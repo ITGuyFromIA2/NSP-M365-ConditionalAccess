@@ -31,6 +31,7 @@ The dashboard (`.\Start-NSPConditionalAccess.ps1`) is the usual way in:
 | Update trusted locations | [Trusted locations](#trusted-locations) |
 | Protect MFA setup | [Security-info registration](#security-info-registration-tap) |
 | Find users without MFA coverage | [Coverage](#coverage-mfacatchall) |
+| Bulk-add users to an MFA group | [Bulk add to EnableMFA](#bulk-add-to-enablemfa-onboarding-acquisitions-new-sites) |
 | Check tenant health | `Test-NSPConditionalAccessTenant`, with what to do for each finding |
 | Undo or resume a run | [Undo a run](#undo-a-run) |
 
@@ -316,7 +317,7 @@ Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
 - **Cloud side:** cloud-only users, added to `Group-MFACatchAll_azure` through Graph.
 - **AD side:** enabled AD users minus `Group-MFAExempt` (unsynced on-prem accounts), added to the
   on-prem MFACatchAll. This happens directly when this machine has the ActiveDirectory module (RSAT
-  or a DC); otherwise the tool writes `Add-MFACatchAllMembers.ps1` for a DC.
+  or a DC); otherwise the tool writes `Add-<group>-Members.ps1` for a DC.
 - **Never touched:** breakglass, service accounts, sync accounts (`MSOL_*`, `AAD_*`, `Sync_*`), and
   guests (unless `IncludeGuests`).
 - **Held plans:** everything is `CoverageHeld` when a group couldn't be read, or when adds exceed
@@ -325,6 +326,29 @@ Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
 
 Settings: `Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath` with
 `-ExemptGroup` (`''` for none), `-IncludeGuests`, `-MaxAdds`, or `-MaxAddsPercent`.
+
+### Bulk add to EnableMFA (onboarding, acquisitions, new sites)
+
+Run once when a tenant is first set up, and again whenever many people arrive at once. It puts
+everyone who is in no MFA group into **EnableMFA** (or MFACatchAll). It's interactive only: the
+scheduled job always targets MFACatchAll.
+
+```powershell
+$coverage = Get-NSPConditionalAccessCoverage -TenantProfile $profilePath -TargetSlot EnableMFA -Save
+$plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange -Save   # a bulk add is expected to be large
+Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'cloud:*@acquired.example', 'onprem:*' -Decision Approve
+```
+
+- **Dashboard.** The "Bulk-add users to an MFA group" task asks which group, then shows the users
+  by email domain, so you can pick only the new company's domain. Then it reviews the chosen users,
+  with A to approve them all.
+- **Rails.** `-AllowLargeChange` lifts only the size rail. A group or user list that couldn't be
+  read still holds everything.
+- **Cloud-only users.** In a hybrid tenant, EnableMFA is usually an AD group with no cloud-only
+  companion. Cloud-only users can't go into it, so they're listed as `CoverageSkipped` with the
+  reason, and everyone else proceeds. Add them by hand, or to MFACatchAll.
+- **Office-only staff.** Skip anyone who belongs in RestrictExternal in the review, and add them
+  there instead.
 
 ## Scheduled coverage
 

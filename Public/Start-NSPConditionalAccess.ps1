@@ -118,6 +118,7 @@ function Start-NSPConditionalAccess {
         if (Read-NSPConfirm -Prompt 'Build the tenant profile now?' -DefaultYes) {
             $built = New-NSPConditionalAccessTenantProfile -Inventory $session.State.Inventory.FullName -Interactive -ConfigRoot $ConfigRoot
             Write-NSPConsoleLine "  Saved $($built.Path)." -Role Success
+            Write-NSPConsoleLine '  Next: "Deploy policies from the templates", then "Bulk-add users to an MFA group" to put everyone in EnableMFA.' -Role Heading
         }
     }
     function Show-Connection {

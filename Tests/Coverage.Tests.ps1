@@ -196,6 +196,22 @@ Describe 'New-NSPConditionalAccessCoveragePlan' {
         $plan.Items[1].DesiredBody.groupIdentity | Should -Be 'S-1-5-21-1-1003'
     }
 
+    It 'targets EnableMFA for a bulk add, listing cloud-only users it cannot take instead of holding everyone' {
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -TargetSlot EnableMFA
+        $coverage.TargetSlot | Should -Be 'EnableMFA'
+        $coverage.ActiveDirectory.TargetGroup.Name | Should -Be 'Group-EnableO365MFA'
+        $coverage.Cloud.TargetProblem | Should -Match 'EnableMFA slot has no cloud-only group'
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage
+        $plan.TargetSlot | Should -Be 'EnableMFA'
+        @($plan.Held).Count | Should -Be 0
+        @($plan.Items | ForEach-Object { "$($_.ItemId)=$($_.Action)/$($_.Decision)" }) | Should -Be @(
+            'cloud:cloud1@contoso.example=CoverageSkipped/NotActionable', 'onprem:jsmith=AddOnPremMember/Pending', 'onprem:bob=AddOnPremMember/Pending')
+        $jsmith = @($plan.Items | Where-Object ItemId -eq 'onprem:jsmith')[0]
+        $jsmith.DesiredBody.groupIdentity | Should -Be 'S-1-5-21-1-1001'
+        $jsmith.DesiredBody.userPrincipalName | Should -Be 'jsmith@contoso.example'
+        $jsmith.Reason | Should -Match 'MFA when signing in away from the office'
+    }
+
     It 'covers synced users from the cloud view when the AD side was not run' {
         $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud)
         $onPrem = @($plan.Items | Where-Object Action -eq 'AddOnPremMember')
@@ -249,7 +265,7 @@ Describe 'Running a coverage plan' {
         @($summary | ForEach-Object { "$($_.ItemId)=$($_.Result)" }) | Should -Be @(
             'cloud:cloud1@contoso.example=Succeeded', 'onprem:jsmith=OperatorActionRequired', 'onprem:bob=OperatorActionRequired')
         @($script:directory.Writes) | Should -Be @('add u-cloud1 -> g-catch-az')
-        $script = Get-ChildItem -Path (Split-Path -Parent $run.Path) -Recurse -Filter 'Add-MFACatchAllMembers.ps1'
+        $script = Get-ChildItem -Path (Split-Path -Parent $run.Path) -Recurse -Filter 'Add-*-Members.ps1'
         @(Get-Content $script.FullName | Where-Object { $_ -like 'Add-ADGroupMember*' }) | Should -Be @(
             "Add-ADGroupMember -Identity 'S-1-5-21-1-1003' -Members 'guid-jsmith'   # jsmith",
             "Add-ADGroupMember -Identity 'S-1-5-21-1-1003' -Members 'guid-bob'   # bob")

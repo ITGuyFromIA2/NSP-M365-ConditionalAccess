@@ -4,7 +4,8 @@ function Get-NSPConditionalAccessCoverage {
         Read-only: finds enabled users who are in none of the Conditional Access coverage groups.
     .DESCRIPTION
         Coverage groups are the EnableMFA, RestrictExternal, and MFACatchAll slots. A user in none
-        of them is uncovered; the coverage plan proposes adding them to MFACatchAll, which
+        of them is uncovered; the coverage plan proposes adding them to the -TargetSlot group
+        (MFACatchAll by default; EnableMFA for the initial bulk add at onboarding). Either
         restricts their access, so every add is reviewed (or held back by the rails, see
         New-NSPConditionalAccessCoveragePlan).
 
@@ -15,7 +16,7 @@ function Get-NSPConditionalAccessCoverage {
             is not run they are reported as SyncedUncovered, for an on-premises add.
           - ActiveDirectory: enabled AD users, minus members of the exempt group (on-premises
             accounts that are not synced), checked against the on-premises coverage groups. Their
-            target is the on-premises MFACatchAll. Needs the ActiveDirectory module and a reachable DC.
+            target is the target slot's on-premises group. Needs the ActiveDirectory module and a reachable DC.
 
         Never evaluated as uncovered: breakglass and service accounts from the tenant profile,
         directory-sync accounts (MSOL_*, AAD_*, Sync_*), and guests unless the profile's Coverage
@@ -30,6 +31,9 @@ function Get-NSPConditionalAccessCoverage {
     param(
         [Parameter(Mandatory)]$TenantProfile,
         [ValidateSet('Cloud', 'ActiveDirectory')][string[]]$Side,
+        # The group uncovered users are proposed for. EnableMFA is for the initial bulk add; the
+        # scheduled job always uses MFACatchAll.
+        [ValidateSet('MFACatchAll', 'EnableMFA')][string]$TargetSlot = 'MFACatchAll',
         [switch]$Save,
         [string]$ConfigRoot
     )
@@ -53,6 +57,7 @@ function Get-NSPConditionalAccessCoverage {
         CapturedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
         Hybrid = $hybrid
         Sides = @($Side)
+        TargetSlot = $TargetSlot
         Settings = $settings
         Cloud = $null
         ActiveDirectory = $null
@@ -90,11 +95,11 @@ function Get-NSPConditionalAccessCoverage {
             CoverageGroupIds = @($coverageSlots | ForEach-Object { $slotGroups[$_] } | ForEach-Object { Get-Value $_ 'id' })
             OnPremTargetGroup = $null; Uncovered = @(); SyncedUncovered = @()
         }
-        $syncedCatchAll = @($slotGroups['MFACatchAll'] | Where-Object { Get-Value $_ 'onPremisesSyncEnabled' })[0]
-        $cloud.OnPremTargetGroup = if ($syncedCatchAll) {
-            [pscustomobject]@{ Identity = Get-Value $syncedCatchAll 'onPremisesSecurityIdentifier'; Name = Get-Value $syncedCatchAll 'onPremisesSamAccountName' }
+        $syncedTarget = @($slotGroups[$TargetSlot] | Where-Object { Get-Value $_ 'onPremisesSyncEnabled' })[0]
+        $cloud.OnPremTargetGroup = if ($syncedTarget) {
+            [pscustomobject]@{ Identity = Get-Value $syncedTarget 'onPremisesSecurityIdentifier'; Name = Get-Value $syncedTarget 'onPremisesSamAccountName' }
         } else {
-            $name = Get-Value (Get-Value $groups 'MFACatchAll') 'DefaultName'
+            $name = Get-Value (Get-Value $groups $TargetSlot) 'DefaultName'
             [pscustomobject]@{ Identity = $name; Name = $name }
         }
         $covered = @{}
@@ -107,10 +112,10 @@ function Get-NSPConditionalAccessCoverage {
                 } catch { $errors.Add("Members of $(Get-Value $group 'displayName') ($slot) could not be read: $_") }
             }
         }
-        $target = @($slotGroups['MFACatchAll'] | Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') })[0]
+        $target = @($slotGroups[$TargetSlot] | Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') })[0]
         if ($target) { $cloud.TargetGroup = [pscustomobject]@{ Id = Get-Value $target 'id'; DisplayName = Get-Value $target 'displayName' } }
-        elseif (-not @($slotGroups['MFACatchAll']).Count) { $cloud.TargetProblem = 'The MFACatchAll slot has no group. Create it with a deployment plan first.' }
-        else { $cloud.TargetProblem = 'The MFACatchAll slot has no cloud-only group (its _azure companion). Create it with a deployment plan to cover cloud-only users.' }
+        elseif (-not @($slotGroups[$TargetSlot]).Count) { $cloud.TargetProblem = "The $TargetSlot slot has no group. Create it with a deployment plan first." }
+        else { $cloud.TargetProblem = "The $TargetSlot slot has no cloud-only group (its _azure companion). Create it with a deployment plan to cover cloud-only users." }
 
         $filter = if ($settings.IncludeGuests) { 'accountEnabled eq true' } else { "accountEnabled eq true and userType eq 'Member'" }
         Write-NSPConditionalAccessProgress -Activity Coverage -Status 'Enabled users in Entra' -Step 3 -Of 4
@@ -154,8 +159,8 @@ function Get-NSPConditionalAccessCoverage {
                     -not $covered.ContainsKey($_.ObjectGuid) -and $_.SamAccountName -notmatch $syncAccountPattern -and
                     (-not $_.UserPrincipalName -or $_.UserPrincipalName -notin $excludedUpns)
                 })
-            $catchAll = $data.Groups['MFACatchAll']
-            if ($catchAll) { $ad.TargetGroup = [pscustomobject]@{ Identity = $catchAll.Identity; Name = $catchAll.Name } }
+            $adTarget = $data.Groups[$TargetSlot]
+            if ($adTarget) { $ad.TargetGroup = [pscustomobject]@{ Identity = $adTarget.Identity; Name = $adTarget.Name } }
             $ad.Errors = @($data.Errors)
             if (-not $ad.UsersEvaluated) { $ad.Errors += 'No enabled AD users were returned; refusing to evaluate an empty directory.' }
         } catch {

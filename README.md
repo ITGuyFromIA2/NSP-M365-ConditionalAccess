@@ -69,6 +69,7 @@ policy's status, and what needs attention. Under it, **What do you want to do?**
 - update trusted locations;
 - protect MFA setup;
 - find users without MFA coverage;
+- bulk-add users to an MFA group (onboarding, acquisitions, new sites);
 - check tenant health;
 - undo or resume a run.
 
@@ -112,7 +113,7 @@ first write in any tenant, see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 | Travel | `Add-`, `Get-`, `Remove-NSPConditionalAccessTravel` | Country and trip entries in the profile. |
 | | `Import-NSPConditionalAccessTravel` | Turn a tenant's existing per-country travel policies into entries the plan adopts. |
 | | `Test-NSPConditionalAccessTravelOverlap` | Travelers in more than one travel group. |
-| Coverage | `Get-NSPConditionalAccessCoverage`, `New-NSPConditionalAccessCoveragePlan` | Uncovered users; one reviewed add per user, behind rails. |
+| Coverage | `Get-NSPConditionalAccessCoverage`, `New-NSPConditionalAccessCoveragePlan` | Uncovered users; one reviewed add per user, behind rails. `-TargetSlot EnableMFA` for a bulk add. |
 | | `Set-NSPConditionalAccessCoverageSetting` | Exempt group, guests, rails, scheduled switch, report e-mail. |
 | | `Register-NSPConditionalAccessCoverageApp`, `Install-NSPConditionalAccessCoverageTask`, `Invoke-NSPConditionalAccessCoverageJob` | Scheduled coverage: narrow app-only app, task, job. |
 | | `Get-NSPConditionalAccessCoverageMailSetup` | Exchange commands for mailbox-scoped report e-mail. |

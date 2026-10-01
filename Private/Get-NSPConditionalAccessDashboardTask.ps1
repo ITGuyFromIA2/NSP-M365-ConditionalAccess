@@ -259,7 +259,59 @@ function Get-NSPConditionalAccessDashboardTask {
                 }
             }
         }
-        [pscustomobject]@{ Id = 'Health'; Label = 'Check tenant health'; Help = 'Lockout risks and setup gaps, each explained, from the latest inventory.'; Action = {
+        [pscustomobject]@{ Id = 'BulkAdd'; Label = 'Bulk-add users to an MFA group'; Help = 'Once at onboarding, or after an acquisition or a new site: everyone in no MFA group, into EnableMFA.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Bulk-add users to an MFA group' -Text @(
+                    'For the first setup of a tenant, or after many people arrive at once (an acquisition, a new site): every enabled user who is in none of EnableMFA, RestrictExternal, or MFACatchAll is added to one group in a single reviewed run.'
+                    '- EnableMFA (usual): staff who must use MFA away from the office.'
+                    '- MFACatchAll: the safety net; only mobile and Intune MFA apply. The scheduled coverage job uses this one.'
+                    'Breakglass, service accounts, sync accounts, and guests are never included. You can limit it to some email domains (a new company usually has its own).'
+                    '! Adding people restricts their access. Anyone who belongs in RestrictExternal (office-only) instead: skip them in the review and add them there.'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                $groups = $s.State.Profile.Groups
+                $slot = Read-NSPMenu -Prompt 'Add them to' -CancelLabel 'Back' -Choices @(
+                    [pscustomobject]@{ Label = "EnableMFA  ($(@($groups.EnableMFA.Labels) -join ', '))"; Value = 'EnableMFA'; Help = 'Usual for staff.' }
+                    [pscustomobject]@{ Label = "MFACatchAll  ($(@($groups.MFACatchAll.Labels) -join ', '))"; Value = 'MFACatchAll'; Help = 'The safety net group.' }
+                )
+                if (-not $slot) { return }
+                $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $s.State.ProfilePath -TargetSlot $slot -Save -ConfigRoot $s.ConfigRoot
+                foreach ($side in 'Cloud', 'ActiveDirectory') {
+                    $result = $coverage.$side
+                    if ($result) { Write-NSPConsoleLine "  $($side): $($result.UsersEvaluated) users evaluated, $(@($result.Uncovered).Count + @($result.SyncedUncovered).Count) in no MFA group$(if (-not $result.Evaluated) { " - NOT EVALUATED: $(@($result.Errors) -join ' ')" })" }
+                }
+                # A bulk add is expected to be large, so only the size rail is lifted; a failed read still holds everything.
+                $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange -Save -ConfigRoot $s.ConfigRoot
+                if (@($plan.Held).Count) { foreach ($reason in $plan.Held) { Write-NSPConsoleLine "  Held: $reason" -Role Warning }; return }
+                $items = @($plan.Items | Where-Object Decision -eq 'Pending')
+                if (-not $items.Count) { Write-NSPConsoleLine '  Everyone is already in an MFA group.' -Role Success; return }
+
+                # By email domain, to limit the add to (for example) an acquired company.
+                $domainOf = { param($item) $upn = [string]$item.DesiredBody.userPrincipalName; if ($upn -match '@(.+)$') { $Matches[1].ToLowerInvariant() } else { '(no sign-in name)' } }
+                $domains = @($items | Group-Object -Property { & $domainOf $_ } | Sort-Object Count -Descending)
+                Write-NSPConsoleRule -Title "$($items.Count) user(s) in no MFA group, by email domain"
+                $number = 0
+                foreach ($domain in $domains) {
+                    $number++
+                    Write-NSPConsoleSegment -Segment @(@(('  {0,3}. ' -f $number), 'Key'), @($domain.Name, 'Strong', 40), @("$($domain.Count) user(s)", 'Accent'))
+                }
+                Write-NSPConsoleLine ''
+                $answer = Read-NSPConditionalAccessText -Prompt 'Which domains? Numbers separated by commas, A for all, Enter to go back'
+                if (-not $answer) { return }
+                $chosen = if ($answer -ieq 'A') { @($domains | ForEach-Object { $_.Name }) } else {
+                    @($answer -split '[,\s]+' | Where-Object { $_ -match '^\d+$' -and [int]$_ -ge 1 -and [int]$_ -le $domains.Count } | ForEach-Object { $domains[[int]$_ - 1].Name })
+                }
+                $focus = @($items | Where-Object { (& $domainOf $_) -in $chosen } | ForEach-Object { $_.ItemId })
+                if (-not $focus.Count) { Write-NSPConsoleLine '  Nothing chosen.' -Role Muted; return }
+                $target = @($items | Where-Object { $_.ItemId -in $focus })[0].DesiredBody.groupName
+                Read-NSPConditionalAccessText -Prompt "$($focus.Count) user(s) to add to $target. Press Enter to review (A approves every listed user at once)" | Out-Null
+                if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Focus $focus -Title "Bulk add to $slot" -TenantProfile $s.State.ProfilePath) -and
+                    (Read-NSPConfirm -Prompt 'Add the approved users now? This restricts their access.')) {
+                    Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -TenantProfile $s.State.ProfilePath -ConfigRoot $s.ConfigRoot | Out-Null
+                }
+            }
+        }
+        [pscustomobject]@{ Id = 'Health';Label = 'Check tenant health'; Help = 'Lockout risks and setup gaps, each explained, from the latest inventory.'; Action = {
                 param($s)
                 Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Tenant health' -Text @(
                     'Checks the latest inventory against the tenant profile (read-only, no sign-in needed): lockout risks, breakglass, and what a plan would need.'

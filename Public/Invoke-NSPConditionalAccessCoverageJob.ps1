@@ -77,7 +77,8 @@ function Invoke-NSPConditionalAccessCoverageJob {
                 }
             } catch { $report.Warnings.Add("The travel overlap check could not run: $_") }
         }
-        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $TenantProfile -Side $sides -Save -ConfigRoot $ConfigRoot
+        # Unattended adds go only to MFACatchAll; EnableMFA bulk adds are interactive.
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $TenantProfile -Side $sides -TargetSlot MFACatchAll -Save -ConfigRoot $ConfigRoot
         $report.CoveragePath = $coverage.Path
         $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -MaxAdds $maxAdds -Save -ConfigRoot $ConfigRoot
         $report.PlanPath = $plan.Path

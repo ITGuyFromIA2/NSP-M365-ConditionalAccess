@@ -290,6 +290,51 @@ function Invoke-NSPConditionalAccessRunStage {
             }
             return "Read back: $desiredState$(if ($attempt) { " after $attempt re-read(s)" })."
         }
+        'VerifyTrustedLocation' {
+            if ($Item.Action -eq 'CreateTrustedLocation') {
+                if ($Item.ObjectId) { return "Created earlier in this run: $($Item.ObjectId)." }
+                $same = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/namedLocations' | Where-Object { (Get-Value $_ 'displayName') -ceq $desiredName })
+                if (-not $same.Count) { return 'No named location has this name.' }
+                if ($same.Count -eq 1 -and (Get-NSPConditionalAccessIpLocationKey -Location $same[0]) -eq $Item.DesiredHash) {
+                    Add-ItemValue ObjectId (Get-Value $same[0] 'id')
+                    return "Already present with these ranges (an earlier attempt): $($Item.ObjectId). It will not be recreated."
+                }
+                throw "A named location called '$desiredName' now exists. Nothing was written. Take a new inventory and plan again."
+            }
+            $location = try { Invoke-NSPGraphRequest -Uri "identity/conditionalAccess/namedLocations/$($Item.LiveObjectId)" } catch { if (Test-NotFound $_) { $null } else { throw } }
+            if (-not $location) { throw "Named location $($Item.LiveObjectId) no longer exists. Re-plan." }
+            if (-not $Item.PSObject.Properties['PreviousBody']) { Add-ItemValue PreviousBody $location }
+            $key = Get-NSPConditionalAccessIpLocationKey -Location $location
+            if ($key -eq $Item.LiveHash) { return 'Named location is unchanged since the plan.' }
+            if ($key -eq $Item.DesiredHash) { Add-ItemValue AlreadyApplied $true; return 'Named location already has the planned ranges; no update needed.' }
+            throw "Named location '$(Get-Value $location 'displayName')' changed since the plan. Nothing was written. Take a new inventory and plan again."
+        }
+        'PatchNamedLocation' {
+            if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Skipped: already applied.' }
+            # Graph needs the type on a named-location PATCH.
+            Invoke-NSPGraphRequest -Method PATCH -Uri "identity/conditionalAccess/namedLocations/$($Item.LiveObjectId)" -Body (ConvertTo-Hashtable $Item.DesiredBody) | Out-Null
+            Add-ItemValue ObjectId $Item.LiveObjectId
+            return "Updated named location '$desiredName'."
+        }
+        'ConfirmTrustedLocation' {
+            $delays = @(2, 4, 8, 15)
+            if ($null -ne $script:ConfirmAppliedDelaySeconds) { $delays = @($script:ConfirmAppliedDelaySeconds) }
+            $attempt = 0
+            while ($true) {
+                $location = Invoke-NSPGraphRequest -Uri "identity/conditionalAccess/namedLocations/$($Item.LiveObjectId)"
+                $key = Get-NSPConditionalAccessIpLocationKey -Location $location
+                if ($key -eq $Item.DesiredHash -or $attempt -ge $delays.Count) { break }
+                Start-Sleep -Seconds $delays[$attempt]
+                $attempt++
+            }
+            Add-ItemValue AppliedHash $key
+            if ($key -ne $Item.DesiredHash) {
+                Add-ItemValue Result 'NeedsReview'
+                Add-ItemValue Notes @(@($Item.Notes) + "Read back as $key, expected $($Item.DesiredHash).")
+                return 'Updated, but the read-back differs; review it in the Entra admin center.'
+            }
+            return "Read back: matches the plan$(if ($attempt) { " after $attempt re-read(s)" })."
+        }
         'VerifySecurityDefaults' {
             $wanted = [bool](Get-Value $Item.DesiredBody 'isEnabled')
             $current = [bool](Get-Value (Invoke-NSPGraphRequest -Uri 'policies/identitySecurityDefaultsEnforcementPolicy') 'isEnabled')

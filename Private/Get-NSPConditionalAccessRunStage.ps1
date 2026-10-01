@@ -26,6 +26,9 @@ function Get-NSPConditionalAccessRunStage {
         'CreateAuthenticationStrength' { @('VerifyTarget', 'CreateAuthenticationStrength', 'BindProfile') }
         'BindAuthenticationStrength' { @('VerifyStrength', 'BindProfile') }
         'AddCloudMember' { @('VerifyMember', 'AddMember') }
+        'CreateTrustedLocation' { @('VerifyTrustedLocation', 'CreateNamedLocation') }
+        { $_ -in 'UpdateTrustedLocation', 'UndoUpdateTrustedLocation' } { @('VerifyTrustedLocation', 'PatchNamedLocation', 'ConfirmTrustedLocation') }
+        'UndoCreateTrustedLocation' { @('VerifyUnreferenced', 'DeleteNamedLocation') }
         { $_ -in 'DisableSecurityDefaults', 'EnableSecurityDefaults' } { @('VerifySecurityDefaults', 'PatchSecurityDefaults', 'ConfirmSecurityDefaults') }
         # Undo (New-NSPConditionalAccessUndoPlan). Each re-checks the tenant before writing.
         'UndoCreatePolicy' { @('VerifyTarget', 'DeletePolicy', 'ForgetOwnership') }

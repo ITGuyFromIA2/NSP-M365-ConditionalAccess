@@ -27,6 +27,7 @@
         'New-NSPConditionalAccessDeploymentPlan'
         'New-NSPConditionalAccessDeploymentRun'
         'New-NSPConditionalAccessPromotionPlan'
+        'New-NSPConditionalAccessTrustedLocationPlan'
         'New-NSPConditionalAccessTenantProfile'
         'New-NSPConditionalAccessUndoPlan'
         'Register-NSPConditionalAccessAppRegistration'

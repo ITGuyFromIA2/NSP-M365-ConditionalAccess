@@ -100,6 +100,28 @@ function New-NSPConditionalAccessUndoPlan {
                 $base.DesiredBody = [ordered]@{ state = $item.LiveState }
                 $base.Reason = "Sets the state back to $($item.LiveState)."
             }
+            'CreateTrustedLocation' {
+                if (-not $completed -or -not $item.ObjectId) { $base.Reason = 'The trusted location was not created.'; break }
+                $base.Action = 'UndoCreateTrustedLocation'; $base.Kind = 'NamedLocation'
+                $base.DesiredBody = [ordered]@{ id = $item.ObjectId }
+                $base.Reason = "Deletes the trusted location '$($item.DisplayName)' this run created, only if no policy names it directly."
+                $base.Warnings = @('Policies that use trusted locations (AllTrusted) stop treating these addresses as the office.')
+            }
+            'UpdateTrustedLocation' {
+                if (-not $completed) { $base.Reason = 'The update did not complete.'; break }
+                if (-not $previous) { $base.Reason = 'The journal has no earlier content for it.'; break }
+                $base.Action = 'UndoUpdateTrustedLocation'; $base.Kind = 'NamedLocation'
+                $base.LiveObjectId = $item.ObjectId
+                $base.LiveHash = $item.AppliedHash
+                $base.DesiredBody = [ordered]@{
+                    '@odata.type' = '#microsoft.graph.ipNamedLocation'
+                    displayName = Get-Value $previous 'displayName'
+                    isTrusted = [bool](Get-Value $previous 'isTrusted')
+                    ipRanges = @(Get-Value $previous 'ipRanges' | Where-Object { $_ } | ForEach-Object { [ordered]@{ '@odata.type' = Get-Value $_ '@odata.type'; cidrAddress = Get-Value $_ 'cidrAddress' } })
+                }
+                $base.DesiredHash = Get-NSPConditionalAccessIpLocationKey -Location $base.DesiredBody
+                $base.Reason = "Restores '$(Get-Value $previous 'displayName')' to its earlier ranges ($(@(Get-Value $previous 'ipRanges' | ForEach-Object { Get-Value $_ 'cidrAddress' }) -join ', ')), if it is unchanged since."
+            }
             'DisableSecurityDefaults' {
                 if (-not $completed) { $base.Reason = 'Security Defaults was not turned off.'; break }
                 if ($item.PSObject.Properties['AlreadyApplied'] -and $item.AlreadyApplied) { $base.Reason = 'Security Defaults was already off before this run.'; break }

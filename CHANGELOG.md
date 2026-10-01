@@ -73,11 +73,16 @@
   adds and removes the office's public ranges. The run re-checks before writing, and undo is
   supported.
 - Bulk add: `Get-NSPConditionalAccessCoverage -TargetSlot EnableMFA` and the dashboard task
-  "Bulk-add users to an MFA group" put everyone in no MFA group into EnableMFA (or MFACatchAll),
+  "Bulk-add users to an MFA group" put everyone in no MFA group into EnableMFA (or MFACatchAll, or
+  the exempt group),
   once at onboarding or after an acquisition or a new site, optionally limited to some email
   domains. Cloud-only users an on-premises EnableMFA cannot take are listed as `CoverageSkipped`
   instead of holding the plan. The scheduled job stays on MFACatchAll. On-premises scripts are named
   after their group (`Add-<group>-Members.ps1`).
+- MFAExempt group slot: the exempt group in the cloud too (bound by the profile; one cloud group in
+  a cloud-only company, or the AD group plus its `_azure` twin). Coverage treats its members as
+  covered on both sides. `New-NSPConditionalAccessDeploymentPlan -GroupSlot MFAExempt` creates it
+  (or the missing cloud twin) when a bulk add to it needs it; no policy uses it.
 - Dashboard reworked for technicians who seldom touch Conditional Access:
   - **Main screen.** Cleared and redrawn every time, with status tiles, every policy's status in
     plain words, and a Needs attention list.

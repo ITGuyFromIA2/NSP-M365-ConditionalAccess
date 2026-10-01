@@ -37,7 +37,11 @@ function New-NSPConditionalAccessCoveragePlan {
     $settings = $Coverage.Settings
     $targetSlot = if ($Coverage.PSObject.Properties['TargetSlot'] -and $Coverage.TargetSlot) { [string]$Coverage.TargetSlot } else { 'MFACatchAll' }
     # What being in the target group means for the user, for each item's reason.
-    $effect = if ($targetSlot -eq 'EnableMFA') { 'They must use MFA when signing in away from the office (NSP-BASE-MFA-01).' } else { 'MFA on mobile devices and for Intune (the INTUNE policies).' }
+    $effect = switch ($targetSlot) {
+        'EnableMFA' { 'They must use MFA when signing in away from the office (NSP-BASE-MFA-01).' }
+        'MFAExempt' { 'No MFA policy applies to them, and coverage stops reporting them. Only for accounts that cannot do MFA (kiosks, scanners, shared devices).' }
+        default { 'MFA on mobile devices and for Intune (the INTUNE policies).' }
+    }
     $items = [System.Collections.Generic.List[object]]::new()
     $held = [System.Collections.Generic.List[string]]::new()
     function Add-PlanItem {
@@ -78,16 +82,32 @@ function New-NSPConditionalAccessCoveragePlan {
             Add-PlanItem "cloud:$($user.UserPrincipalName)" 'AddCloudMember' "$($user.UserPrincipalName) -> $($cloud.TargetGroup.DisplayName)" ([ordered]@{
                     groupId = $cloud.TargetGroup.Id; groupName = $cloud.TargetGroup.DisplayName; userId = $user.Id; userPrincipalName = $user.UserPrincipalName
                     coverageGroupIds = @($cloud.CoverageGroupIds)
-                }) "Cloud-only user '$($user.DisplayName)' is in no coverage group. Adding to $($cloud.TargetGroup.DisplayName) restricts their access: $effect"
+                }) "Cloud-only user '$($user.DisplayName)' is in no coverage group. Adding to $($cloud.TargetGroup.DisplayName): $effect"
         }
     }
     if ($ad) {
         if (-not $ad.Evaluated) { $held.Add("The ActiveDirectory side could not be evaluated: $(@($ad.Errors) -join ' ')") }
         $evaluated = [math]::Max($evaluated, [int]$ad.UsersEvaluated)
-        foreach ($user in @($ad.Uncovered)) {
+        $adUsers = @($ad.Uncovered)
+        if ($adUsers.Count -and -not $ad.TargetGroup) {
+            if ($targetSlot -eq 'MFACatchAll') { $held.Add("AD users are uncovered, but the on-premises $targetSlot group could not be found.") }
+            else {
+                foreach ($user in $adUsers) {
+                    $items.Add([pscustomobject][ordered]@{
+                            ItemId = "onprem:$($user.SamAccountName)"; Kind = 'Coverage'; Action = 'CoverageSkipped'; Decision = 'NotActionable'
+                            DefinitionId = $null; DisplayName = $user.SamAccountName; Confidence = $null; Score = $null
+                            LiveObjectId = $null; LiveDisplayName = $null; LiveState = $null; DependsOn = @()
+                            Reason = "AD user '$($user.DisplayName)' was not added: there is no on-premises $targetSlot group. Create it in AD (and bind it in the tenant profile), or set the exempt group with Set-NSPConditionalAccessCoverageSetting -ExemptGroup."
+                            Differences = @(); Warnings = @(); DesiredBody = [ordered]@{ userPrincipalName = $user.UserPrincipalName }; DesiredHash = $null; LiveHash = $null
+                        })
+                }
+                $adUsers = @()
+            }
+        }
+        foreach ($user in $adUsers) {
             Add-PlanItem "onprem:$($user.SamAccountName)" 'AddOnPremMember' "$($user.SamAccountName) -> $($ad.TargetGroup.Name) (on-premises)" ([ordered]@{
                     groupIdentity = $ad.TargetGroup.Identity; groupName = $ad.TargetGroup.Name; samAccountName = $user.SamAccountName; objectGuid = $user.ObjectGuid; userPrincipalName = $user.UserPrincipalName
-                }) "AD user '$($user.DisplayName)' is in no coverage group and not exempt. Adding to $($ad.TargetGroup.Name) restricts their access once synced: $effect"
+                }) "AD user '$($user.DisplayName)' is in no coverage group and not exempt. Adding to $($ad.TargetGroup.Name) (once synced): $effect"
         }
     } elseif ($cloud -and @($cloud.SyncedUncovered).Count) {
         foreach ($user in @($cloud.SyncedUncovered)) {

@@ -106,6 +106,29 @@ Describe 'Planning variations' {
             Should -Be @('CreateGroup:Group-EnableExternalRegistration', 'CreateGroup:Group-MFACatchAll')
     }
 
+    It 'creates the exempt group only when asked (-GroupSlot), in the cloud and, in a hybrid tenant, on-premises too' {
+        $fixture = Get-Fixture; $fixture.Profile.Hybrid = $false
+        @((Get-Plan $fixture).Items | Where-Object ItemId -like '*MFAExempt*').Count | Should -Be 0 -Because 'no policy needs it'
+        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $fixture.Inventory -TenantProfile $fixture.Profile -GroupSlot MFAExempt -ConfigRoot (Join-Path $TestDrive 'empty')
+        (Get-PlanItem $plan 'group:MFAExempt').DisplayName | Should -Be 'Group-MFAExempt'
+
+        $fixture = Get-Fixture
+        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $fixture.Inventory -TenantProfile $fixture.Profile -GroupSlot MFAExempt -ConfigRoot (Join-Path $TestDrive 'empty')
+        (Get-PlanItem $plan 'group-onprem:MFAExempt').Action | Should -Be 'CreateOnPremGroup'
+        (Get-PlanItem $plan 'group:MFAExempt').DisplayName | Should -Be 'Group-MFAExempt_azure'
+    }
+
+    It 'adds a cloud-only companion to an exempt slot that holds only its synced group' {
+        $fixture = Get-Fixture
+        $synced = @($fixture.Inventory.Groups | Where-Object { $_.onPremisesSyncEnabled })[0]
+        $fixture.Profile.Groups | Add-Member -NotePropertyName MFAExempt -NotePropertyValue ([pscustomobject]@{ Ids = @($synced.id); Labels = @('Group-MFAExempt'); Missing = $false; DefaultName = 'Group-MFAExempt' })
+        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $fixture.Inventory -TenantProfile $fixture.Profile -GroupSlot MFAExempt -ConfigRoot (Join-Path $TestDrive 'empty')
+        $item = Get-PlanItem $plan 'group:MFAExempt'
+        $item.Action | Should -Be 'CreateGroup'
+        $item.DisplayName | Should -Be 'Group-MFAExempt_azure'
+        (Get-PlanItem $plan 'group-onprem:MFAExempt') | Should -BeNullOrEmpty
+    }
+
     It 'plans a named location for a missing country and holds the policy that needs it' {
         $fixture = Get-Fixture; $fixture.Profile.NamedLocations.Countries = [pscustomobject]@{}
         $plan = Get-Plan $fixture

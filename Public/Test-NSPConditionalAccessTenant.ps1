@@ -204,7 +204,8 @@ function Test-NSPConditionalAccessTenant {
     $slotNames = if ($groups -is [System.Collections.IDictionary]) { @($groups.Keys) } else { @($groups.PSObject.Properties.Name) }
     foreach ($slot in $slotNames) {
         $entry = Get-Value $groups $slot
-        if (Get-Value $entry 'Missing') {
+        # MFAExempt is optional: no policy needs it; the bulk add creates it when it is wanted.
+        if ((Get-Value $entry 'Missing') -and $slot -ne 'MFAExempt') {
             $how = if (Get-Value $TenantProfile 'Hybrid') { 'on-premises (synced), with a cloud-only _azure companion to ship policies before sync' } else { 'in the cloud' }
             Add-Finding Info MissingGroupSlot $slot "No group bound; the planner will propose creating $(Get-Value $entry 'DefaultName') $how."
         }

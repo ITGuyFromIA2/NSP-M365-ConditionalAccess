@@ -17,7 +17,9 @@ function Invoke-NSPConditionalAccessGuidedDeployment {
         [Parameter(Mandatory)]$Session,
         [Parameter(Mandatory)][scriptblock]$Focus,
         [string]$Title = 'Review the plan',
-        [ValidateRange(1, 5)][int]$MaxPasses = 3
+        [ValidateRange(1, 5)][int]$MaxPasses = 3,
+        # Extra arguments for New-NSPConditionalAccessDeploymentPlan, such as @{ GroupSlot = 'MFAExempt' }.
+        [hashtable]$PlanArguments = @{}
     )
 
     for ($pass = 1; $pass -le $MaxPasses; $pass++) {
@@ -25,7 +27,7 @@ function Invoke-NSPConditionalAccessGuidedDeployment {
         if (-not $state.Inventory) { throw 'No saved inventory yet. Sign in (C), and the dashboard takes one.' }
         if (-not $state.ProfilePath) { throw 'No tenant profile yet. Use All tools > Tenant profile > Build the profile, or N for a new tenant.' }
         Write-NSPConditionalAccessProgress -Activity Dashboard -Status 'Planning: comparing the templates with the inventory'
-        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $state.Inventory.FullName -TenantProfile $state.ProfilePath -Save -ConfigRoot $Session.ConfigRoot
+        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $state.Inventory.FullName -TenantProfile $state.ProfilePath -Save -ConfigRoot $Session.ConfigRoot @PlanArguments
         Write-NSPConditionalAccessProgress -Activity Dashboard -Completed
 
         $byId = @{}

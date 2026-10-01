@@ -39,6 +39,8 @@ Describe 'Dev tenant fixture' {
         ($proposal.Countries | Where-Object Country -eq 'US').Proposal.Id | Should -Be $script:tenantProfile.NamedLocations.Countries.US
         foreach ($slot in $proposal.GroupSlots) {
             $chosen = $script:tenantProfile.Groups.($slot.Slot)
+            # A slot added after this profile was built (MFAExempt) must at least be proposed as missing.
+            if ($null -eq $chosen) { $slot.Status | Should -Be 'Missing'; continue }
             if ($slot.Status -eq 'Missing') { $chosen.Missing | Should -BeTrue } else { $chosen.Ids[0] | Should -Be $slot.Proposal.Id }
         }
         ($proposal.Accounts | Where-Object SuggestedCategory -eq 'BreakGlass').Id | Should -Contain $script:tenantProfile.BreakGlass.Ids[0]

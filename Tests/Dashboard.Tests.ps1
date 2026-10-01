@@ -296,6 +296,22 @@ Describe 'Bulk add task' {
     }
 }
 
+Describe 'Bulk add to the exempt group' {
+    BeforeEach { Use-Output }
+
+    It 'creates the exempt group first when the tenant has none, through a reviewed plan' {
+        $config = Initialize-ConfigRoot
+        Mock Read-NSPConditionalAccessText { '' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Invoke-NSPConditionalAccessGuidedDeployment { } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessCoverage { throw 'not reached' } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('BulkAdd', 'MFAExempt', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Should -Invoke Invoke-NSPConditionalAccessGuidedDeployment -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $PlanArguments.GroupSlot -eq 'MFAExempt' }
+        Get-Screen | Should -Match 'The exempt group was not created, so the bulk add stops here'
+        Should -Invoke Get-NSPConditionalAccessCoverage -Times 0 -ModuleName NSP.M365.ConditionalAccess
+    }
+}
+
 Describe 'Country codes' {
     BeforeEach { Use-Output; Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess }
 

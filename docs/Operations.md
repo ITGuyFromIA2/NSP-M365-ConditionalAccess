@@ -327,11 +327,19 @@ Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
 Settings: `Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath` with
 `-ExemptGroup` (`''` for none), `-IncludeGuests`, `-MaxAdds`, or `-MaxAddsPercent`.
 
+**The exempt group, in the cloud too.** `MFAExempt` is a group slot like the others. The profile
+binds it, to the AD exempt group and its `_azure` cloud twin, or to one cloud group in a cloud-only
+company. Coverage counts its members as covered on both sides; on-premises, the `ExemptGroup`
+setting still applies. No policy uses the slot, so a missing exempt group isn't a preflight finding.
+It's created only when you bulk-add to it: the planner's `-GroupSlot MFAExempt` creates the group,
+or adds the cloud twin next to an AD group that has none.
+
 ### Bulk add to EnableMFA (onboarding, acquisitions, new sites)
 
 Run once when a tenant is first set up, and again whenever many people arrive at once. It puts
-everyone who is in no MFA group into **EnableMFA** (or MFACatchAll). It's interactive only: the
-scheduled job always targets MFACatchAll.
+everyone who is in no MFA group into **EnableMFA**, MFACatchAll, or **MFAExempt**. MFAExempt is for
+accounts that cannot do MFA, such as kiosks and scanners; pick those users one by one. The bulk
+add is interactive only: the scheduled job always targets MFACatchAll.
 
 ```powershell
 $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $profilePath -TargetSlot EnableMFA -Save

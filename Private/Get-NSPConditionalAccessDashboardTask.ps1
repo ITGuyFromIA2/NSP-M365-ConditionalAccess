@@ -265,6 +265,7 @@ function Get-NSPConditionalAccessDashboardTask {
                     'For the first setup of a tenant, or after many people arrive at once (an acquisition, a new site): every enabled user who is in none of EnableMFA, RestrictExternal, or MFACatchAll is added to one group in a single reviewed run.'
                     '- EnableMFA (usual): staff who must use MFA away from the office.'
                     '- MFACatchAll: the safety net; only mobile and Intune MFA apply. The scheduled coverage job uses this one.'
+                    '- MFAExempt: accounts that cannot do MFA (kiosks, scanners, shared devices); coverage then leaves them alone. Created first if this tenant does not have it, in the cloud and (hybrid) on-premises.'
                     'Breakglass, service accounts, sync accounts, and guests are never included. You can limit it to some email domains (a new company usually has its own).'
                     '! Adding people restricts their access. Anyone who belongs in RestrictExternal (office-only) instead: skip them in the review and add them there.'
                 )
@@ -273,8 +274,32 @@ function Get-NSPConditionalAccessDashboardTask {
                 $slot = Read-NSPMenu -Prompt 'Add them to' -CancelLabel 'Back' -Choices @(
                     [pscustomobject]@{ Label = "EnableMFA  ($(@($groups.EnableMFA.Labels) -join ', '))"; Value = 'EnableMFA'; Help = 'Usual for staff.' }
                     [pscustomobject]@{ Label = "MFACatchAll  ($(@($groups.MFACatchAll.Labels) -join ', '))"; Value = 'MFACatchAll'; Help = 'The safety net group.' }
+                    [pscustomobject]@{ Label = "MFAExempt  ($(if ($groups.PSObject.Properties['MFAExempt'] -and @($groups.MFAExempt.Labels).Count) { @($groups.MFAExempt.Labels) -join ', ' } else { 'not created yet' }))"; Value = 'MFAExempt'
+                        Help = 'Accounts that cannot do MFA (kiosks, scanners, shared devices): no MFA policy applies to them, and coverage stops reporting them. Usually only a few users; pick them one by one in the review.'
+                    }
                 )
                 if (-not $slot) { return }
+                if ($slot -eq 'MFAExempt') {
+                    # The exempt group must exist where the users are: in the cloud (a cloud-only
+                    # company, or cloud-only users) and, in a hybrid tenant, on-premises too.
+                    Assert-NSPConditionalAccessDashboardReady $s -Inventory
+                    $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
+                    $synced = @{}
+                    foreach ($group in @($inventory.Groups)) { $synced[[string]$group.id] = [bool]$group.onPremisesSyncEnabled }
+                    $ids = @(if ($groups.PSObject.Properties['MFAExempt']) { @($groups.MFAExempt.Ids) | Where-Object { $_ } })
+                    $needsGroup = -not $ids.Count -or ($s.State.Profile.Hybrid -and -not @($ids | Where-Object { -not $synced[[string]$_] }).Count)
+                    if ($needsGroup) {
+                        Write-NSPConsoleLine '  The exempt group is not in the cloud yet. Creating it comes first (reviewed like any change); the bulk add continues after.' -Role Heading
+                        Read-NSPConditionalAccessText -Prompt 'Press Enter to plan it' | Out-Null
+                        Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Create the exempt group' -PlanArguments @{ GroupSlot = 'MFAExempt' } -Focus { param($item) $item.ItemId -like '*:MFAExempt' }
+                        $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
+                        $groups = $s.State.Profile.Groups
+                        if (-not ($groups.PSObject.Properties['MFAExempt'] -and @($groups.MFAExempt.Ids).Count)) {
+                            Write-NSPConsoleLine '  The exempt group was not created, so the bulk add stops here.' -Role Warning
+                            return
+                        }
+                    }
+                }
                 $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $s.State.ProfilePath -TargetSlot $slot -Save -ConfigRoot $s.ConfigRoot
                 foreach ($side in 'Cloud', 'ActiveDirectory') {
                     $result = $coverage.$side

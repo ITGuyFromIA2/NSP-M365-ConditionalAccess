@@ -10,6 +10,8 @@ function New-NSPConditionalAccessDeploymentPlan {
           - CreateGroup / CreateOnPremGroup for a missing group slot that a plannable definition
             needs. In a hybrid tenant, the on-premises group (synced later) and a cloud-only
             '<name>_azure' companion that policies can use right away; in a cloud tenant, one cloud group.
+          - With -GroupSlot (the bulk add asks for MFAExempt), the same for a slot no definition
+            needs; a hybrid slot holding only its synced group gets a cloud-only companion.
           - CreateNamedLocation for a missing country location.
           - CreateAuthenticationStrength, or BindAuthenticationStrength when a custom strength with
             the same allowed combinations exists, for an unbound {Strength:Name}.
@@ -49,6 +51,8 @@ function New-NSPConditionalAccessDeploymentPlan {
         [Parameter(Mandatory)]$Inventory,
         [Parameter(Mandatory)]$TenantProfile,
         [object[]]$Definition,
+        # Group slots to create or bind even though no definition references them (MFAExempt).
+        [string[]]$GroupSlot,
         [switch]$Save,
         [string]$ConfigRoot
     )
@@ -287,6 +291,26 @@ function New-NSPConditionalAccessDeploymentPlan {
         foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) {
             if ($travel.Ids.Count -and -not @($travel.Ids | Where-Object { $groupSynced[[string]$_] }).Count -and $travel.DefaultName) {
                 Get-BindPrerequisite -Key $travel.Key -Prefix 'travelgroup' -Name $travel.DefaultName -Why 'Binding adds it next to the cloud-only companion; the travel policies then update on the next plan.' | Out-Null
+            }
+        }
+    }
+
+    # Slots asked for by name (-GroupSlot), which no definition may reference: MFAExempt for the
+    # bulk add. An empty slot is created (or bound) like any other. A hybrid slot with only its
+    # synced group gets a cloud-only '_azure' companion, so cloud-only users can be added too.
+    foreach ($wantedSlot in @($GroupSlot | Where-Object { $_ })) {
+        $ids = @(Get-List (Get-Value $groups $wantedSlot) 'Ids')
+        if (-not $ids.Count) { Get-GroupPrerequisite $wantedSlot | Out-Null; continue }
+        if ($hybrid -and -not @($ids | Where-Object { -not $groupSynced[[string]$_] }).Count) {
+            $label = @(Get-List (Get-Value $groups $wantedSlot) 'Labels')[0]
+            $cloudName = "$($label)_azure"
+            $cloudId = "group:$wantedSlot"
+            if (-not $prerequisites.Contains($cloudId)) {
+                $prerequisites[$cloudId] = ConvertTo-PlanItem $cloudId 'Prerequisite' 'CreateGroup' @{
+                    DisplayName = $cloudName
+                    DesiredBody = [ordered]@{ displayName = $cloudName; mailEnabled = $false; mailNickname = ($cloudName -replace '[^A-Za-z0-9]', ''); securityEnabled = $true }
+                    Reason = "Slot $wantedSlot has only the synced group '$label'. Cloud-only users can't be added to it, so this creates the cloud-only companion '$cloudName' next to it."
+                }
             }
         }
     }

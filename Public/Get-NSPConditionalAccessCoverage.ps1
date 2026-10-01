@@ -33,7 +33,7 @@ function Get-NSPConditionalAccessCoverage {
         [ValidateSet('Cloud', 'ActiveDirectory')][string[]]$Side,
         # The group uncovered users are proposed for. EnableMFA is for the initial bulk add; the
         # scheduled job always uses MFACatchAll.
-        [ValidateSet('MFACatchAll', 'EnableMFA')][string]$TargetSlot = 'MFACatchAll',
+        [ValidateSet('MFACatchAll', 'EnableMFA', 'MFAExempt')][string]$TargetSlot = 'MFACatchAll',
         [switch]$Save,
         [string]$ConfigRoot
     )
@@ -45,8 +45,11 @@ function Get-NSPConditionalAccessCoverage {
     $hybrid = [bool](Get-Value $TenantProfile 'Hybrid')
     if (-not $Side) { $Side = if ($hybrid) { @('Cloud', 'ActiveDirectory') } else { @('Cloud') } }
     $settings = Get-NSPConditionalAccessCoverageSetting -TenantProfile $TenantProfile
-    $coverageSlots = @('EnableMFA', 'RestrictExternal', 'MFACatchAll')
     $groups = Get-Value $TenantProfile 'Groups'
+    # MFAExempt members count as covered once the slot is bound (cloud and synced), in addition to
+    # the on-premises ExemptGroup setting; it is also a bulk-add target.
+    $coverageSlots = @('EnableMFA', 'RestrictExternal', 'MFACatchAll')
+    if (@(Get-List (Get-Value $groups 'MFAExempt') 'Ids').Count -or $TargetSlot -eq 'MFAExempt') { $coverageSlots += 'MFAExempt' }
     $excludedIds = @(@(Get-List (Get-Value $TenantProfile 'BreakGlass') 'Ids') + @(Get-List (Get-Value $TenantProfile 'ServiceAccounts') 'Ids'))
     $syncAccountPattern = '^(MSOL_|AAD_|Sync_)'
 
@@ -99,7 +102,7 @@ function Get-NSPConditionalAccessCoverage {
         $cloud.OnPremTargetGroup = if ($syncedTarget) {
             [pscustomobject]@{ Identity = Get-Value $syncedTarget 'onPremisesSecurityIdentifier'; Name = Get-Value $syncedTarget 'onPremisesSamAccountName' }
         } else {
-            $name = Get-Value (Get-Value $groups $TargetSlot) 'DefaultName'
+            $name = if ($TargetSlot -eq 'MFAExempt' -and $settings.ExemptGroup) { $settings.ExemptGroup } else { Get-Value (Get-Value $groups $TargetSlot) 'DefaultName' }
             [pscustomobject]@{ Identity = $name; Name = $name }
         }
         $covered = @{}
@@ -144,7 +147,10 @@ function Get-NSPConditionalAccessCoverage {
         foreach ($slot in $coverageSlots) {
             $synced = @($slotGroups[$slot] | Where-Object { Get-Value $_ 'onPremisesSyncEnabled' })[0]
             $identities[$slot] = if ($synced -and (Get-Value $synced 'onPremisesSecurityIdentifier')) { Get-Value $synced 'onPremisesSecurityIdentifier' }
+            elseif ($slot -eq 'MFAExempt') { $settings.ExemptGroup }
             else { Get-Value (Get-Value $groups $slot) 'DefaultName' }
+            # No on-premises exempt group (ExemptGroup is empty): leave it out rather than look up nothing.
+            if (-not $identities[$slot]) { $identities.Remove($slot) }
         }
         Write-NSPConditionalAccessProgress -Activity Coverage -Status 'Users and groups in Active Directory' -Step 4 -Of 4
         try {

@@ -212,6 +212,25 @@ Describe 'New-NSPConditionalAccessCoveragePlan' {
         $jsmith.Reason | Should -Match 'MFA when signing in away from the office'
     }
 
+    It 'treats members of a bound exempt group as covered, and can bulk-add to it' {
+        $tenantProfile = Get-Content $script:profilePath -Raw | ConvertFrom-Json
+        $tenantProfile.Groups | Add-Member -NotePropertyName MFAExempt -NotePropertyValue ([pscustomobject]@{ Ids = @('g-exempt-az'); Labels = @('Group-MFAExempt'); Missing = $false; DefaultName = 'Group-MFAExempt' })
+        $tenantProfile | ConvertTo-Json -Depth 10 | Set-Content $script:profilePath
+        $script:directory.Groups['g-exempt-az'] = @{ id = 'g-exempt-az'; displayName = 'Group-MFAExempt'; onPremisesSyncEnabled = $null; members = @('u-cloud1') }
+
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud
+        @($coverage.Cloud.Uncovered | ForEach-Object { $_.Id }) | Should -Not -Contain 'u-cloud1' -Because 'an exempt user is left alone'
+        @($coverage.Cloud.CoverageGroupIds) | Should -Contain 'g-exempt-az'
+
+        $script:directory.Groups['g-exempt-az'].members = @()
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud -TargetSlot MFAExempt
+        $coverage.Cloud.TargetGroup.DisplayName | Should -Be 'Group-MFAExempt'
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange
+        $cloud1 = @($plan.Items | Where-Object ItemId -eq 'cloud:cloud1@contoso.example')[0]
+        $cloud1.Action | Should -Be 'AddCloudMember'
+        $cloud1.Reason | Should -Match 'No MFA policy applies to them'
+    }
+
     It 'covers synced users from the cloud view when the AD side was not run' {
         $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud)
         $onPrem = @($plan.Items | Where-Object Action -eq 'AddOnPremMember')

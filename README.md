@@ -50,7 +50,8 @@ those pass in the dev tenant. The legacy wizard under [`Legacy/`](Legacy/README.
 ```
 
 The dashboard has menus for Discover, Tenant profile, Deploy policies, Enforce, Travel, and
-Coverage, plus [0] for the connection and app registration. For each task step by step, with the
+Coverage, plus Connection for signing in and app registration (a registration repair signs
+you back in as the tool's app). For each task step by step, with the
 commands, see **[docs/Operations.md](docs/Operations.md)**. Before the first write in any tenant,
 see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 

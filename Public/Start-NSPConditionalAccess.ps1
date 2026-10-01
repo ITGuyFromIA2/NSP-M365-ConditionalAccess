@@ -4,13 +4,13 @@ function Start-NSPConditionalAccess {
         Opens the guided Conditional Access dashboard for one tenant.
     .DESCRIPTION
         A two-level menu over the module's commands: Discover, Tenant profile, Deploy policies,
-        Enforce, Travel, and Coverage, plus [0] for the connection and app registration. The
+        Enforce, Travel, and Coverage, plus Connection for signing in and app registration. The
         header shows the tenant, the session, the latest inventory, pending decisions, runs that
         need attention, and scheduled coverage, from local files only.
 
         The dashboard adds no write path: every change is a plan reviewed item by item, then a
         run that confirms again per item, exactly as from the command line. One tenant at a time;
-        switch from [0].
+        switch from Connection.
     .EXAMPLE
         Start-NSPConditionalAccess
     .EXAMPLE
@@ -39,7 +39,7 @@ function Start-NSPConditionalAccess {
         $known = @(Get-KnownTenant)
         if ($Wanted) {
             $match = @($known | Where-Object { $_.TenantId -eq $Wanted -or $_.TenantDomain -eq $Wanted })
-            if ($match.Count -ne 1) { throw "No single registered tenant matches '$Wanted'. Register the app there first ([0] > Register)." }
+            if ($match.Count -ne 1) { throw "No single registered tenant matches '$Wanted'. Register the app there first (Connection > Register)." }
             return $match[0].TenantId
         }
         if ($known.Count -eq 1) { return $known[0].TenantId }
@@ -58,8 +58,11 @@ function Start-NSPConditionalAccess {
         $state = $session.State
         Write-NSPConsoleLine ''
         Write-NSPConsoleLine 'NSP Conditional Access' -Role Heading
-        Write-NSPConsoleLine "  Tenant: $(if ($state.TenantId) { "$($state.TenantDomain) ($($state.TenantId))" } else { 'none registered yet - use [0]' })"
-        Write-NSPConsoleLine "  Session: $(if ($state.Connected) { "signed in as $($state.Context.Account)" } else { 'not connected to this tenant' })" -Role $(if ($state.Connected) { 'Success' } else { 'Warning' })
+        Write-NSPConsoleLine "  Tenant: $(if ($state.TenantId) { "$($state.TenantDomain) ($($state.TenantId))" } else { 'none registered yet - use Connection > Register' })"
+        $sessionText = if ($state.Connected) { "signed in as $($state.Context.Account)" }
+        elseif ($state.OtherApp) { "signed in as $($state.Context.Account) through another app ($($state.Context.ClientId)) - use Connection > Connect" }
+        else { 'not connected to this tenant' }
+        Write-NSPConsoleLine "  Session: $sessionText" -Role $(if ($state.Connected) { 'Success' } else { 'Warning' })
         Write-NSPConsoleLine "  Inventory: $(if ($state.Inventory) { "saved $($state.Inventory.LastWriteTime)" } else { 'none yet' }) | Profile: $(if ($state.ProfilePath) { 'yes' } else { 'none yet' })"
         Write-NSPConsoleLine "  Pending decisions in the latest plan: $($state.PendingDecisions) | Runs needing attention: $(@($state.RunsNeedingAttention).Count)"
         if ($state.Profile) {
@@ -94,7 +97,14 @@ function Start-NSPConditionalAccess {
                         $planned | Format-List Status, TenantDomain, AppName, ClientId, Actions, Message | Out-Host
                         if ($planned.Status -eq 'PlanOnly' -and (Read-NSPConfirm -Prompt 'Apply these actions?')) {
                             $done = Register-NSPConditionalAccessAppRegistration -TenantId $planned.TenantId -Execute -ConfigRoot $ConfigRoot
-                            Write-NSPConsoleLine "$($done.Status). Next: [0] > Connect." -Role Success
+                            Write-NSPConsoleLine "$($done.Status)." -Role Success
+                            # Registration left the session on Microsoft Graph PowerShell's app; nothing
+                            # else in the dashboard works until it is the tool's app again.
+                            Write-NSPConsoleLine 'Signing in again as the tool''s app...' -Role Muted
+                            try {
+                                Connect-NSPConditionalAccessGraph -Tenant $planned.TenantId -ConfigRoot $ConfigRoot | Out-Null
+                                Write-NSPConsoleLine 'Connected.' -Role Success
+                            } catch { Write-NSPConsoleLine "Sign-in as the tool's app did not complete: $_ Use Connection > Connect." -Role Warning }
                         }
                         if ($planned.TenantId) { $session.TenantId = $planned.TenantId }
                     }

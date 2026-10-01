@@ -8,6 +8,8 @@ BeforeAll {
     $script:fixtures = Join-Path $PSScriptRoot 'Fixtures\DevTenant'
     $script:inventory = Get-Content (Join-Path $script:fixtures 'Inventory.json') -Raw | ConvertFrom-Json
     $script:tenantId = $script:inventory.TenantId
+    # A stand-in to mock where the Graph SDK is not installed.
+    if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) { function global:Get-MgContext { } }
 
     function Initialize-ConfigRoot {
         param([switch]$NoInventory)
@@ -63,6 +65,33 @@ Describe 'Start-NSPConditionalAccess' {
         ($script:lines -join "`n") | Should -Match ([regex]::Escape($script:tenantId))
         ($script:lines -join "`n") | Should -Match 'Profile: yes'
         ($script:lines -join "`n") | Should -Match 'not connected to this tenant'
+    }
+
+    It 'does not count a session through another app as connected' {
+        $config = Initialize-ConfigRoot
+        $tenantId = $script:tenantId
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = $tenantId; ClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'; Account = 'admin@contoso.example' } } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @($null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        ($script:lines -join "`n") | Should -Match 'through another app \(14d82eec'
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = $tenantId; ClientId = 'client-1'; Account = 'admin@contoso.example' } } -ModuleName NSP.M365.ConditionalAccess
+        $script:lines.Clear()
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        ($script:lines -join "`n") | Should -Match 'Session: signed in as admin@contoso.example'
+        ($script:lines -join "`n") | Should -Not -Match 'another app'
+    }
+
+    It 'signs in again as the tool''s app after a registration repair' {
+        $config = Initialize-ConfigRoot
+        $tenantId = $script:tenantId
+        Mock Register-NSPConditionalAccessAppRegistration {
+            [pscustomobject]@{ Status = $(if ($Execute) { 'Repaired' } else { 'PlanOnly' }); TenantId = $tenantId; TenantDomain = 'contoso.example'; AppName = 'x'; ClientId = 'client-1'; Actions = @('GrantConsent'); Message = '' }
+        } -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Connect-NSPConditionalAccessGraph { } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('0', 'Register', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Should -Invoke Connect-NSPConditionalAccessGraph -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Tenant -eq $tenantId }
     }
 
     It 'runs the chosen action with the latest inventory and the profile, then goes back' {

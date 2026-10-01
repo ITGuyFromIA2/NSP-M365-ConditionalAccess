@@ -19,6 +19,16 @@ function Get-NSPConditionalAccessDashboardState {
 
     $context = $null
     if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { $context = Get-MgContext }
+    # Registration signs in through Microsoft Graph PowerShell's app, so a session in the right
+    # tenant can still be the wrong app. Only the tool's recorded app counts as connected.
+    $clientId = $null
+    $registrations = Get-NSPConditionalAccessLocalPath -Kind AppRegistrations -ConfigRoot $ConfigRoot
+    if ($TenantId -and (Test-Path -LiteralPath $registrations)) {
+        $clientId = @(Get-ChildItem -LiteralPath $registrations -Filter '*.json' -File | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json } |
+                Where-Object { $_.TenantId -eq $TenantId } | ForEach-Object ClientId)[0]
+    }
+    $inTenant = [bool]($context -and $context.TenantId -eq $TenantId)
+    $otherApp = [bool]($inTenant -and $clientId -and $context.ClientId -ne $clientId)
     $profilePath = if ($TenantId) { Join-Path (Get-NSPConditionalAccessLocalPath -Kind TenantProfiles -ConfigRoot $ConfigRoot) "$TenantId.json" } else { $null }
     $tenantProfile = if ($profilePath -and (Test-Path -LiteralPath $profilePath)) { Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json } else { $null }
 
@@ -41,7 +51,8 @@ function Get-NSPConditionalAccessDashboardState {
         ProfilePath = if ($tenantProfile) { $profilePath } else { $null }
         Profile = $tenantProfile
         Context = $context
-        Connected = [bool]($context -and $context.TenantId -eq $TenantId)
+        Connected = $inTenant -and -not $otherApp
+        OtherApp = $otherApp
         Inventory = Get-Latest -Kind Inventory
         Plan = $plan
         PendingDecisions = $pending

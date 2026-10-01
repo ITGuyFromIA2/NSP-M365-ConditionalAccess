@@ -110,7 +110,10 @@ Describe 'Running a promotion plan' {
         Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'NSP-ADMIN-MFA-01' -Decision Approve -Confirm:$false | Out-Null
         $run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path -ConfigRoot $tenant.Root
         @($run.Items[0].Stages | ForEach-Object Name) | Should -Be @('VerifyState', 'PatchState', 'ConfirmState')
+        Mock Write-Progress { } -ModuleName NSP.M365.ConditionalAccess
         $summary = @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $tenant.Root)
+        Should -Invoke Write-Progress -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Activity -like 'Running the approved items*' -and $Status -like 'NSP-ADMIN-MFA-01: re-reading the policy*' }
+        Should -Invoke Write-Progress -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Activity -like 'Running the approved items*' -and $Completed }
 
         $summary[0].Result | Should -Be 'Succeeded'
         $adminId = Get-OwnedId $tenant 'NSP-ADMIN-MFA-01'

@@ -56,22 +56,35 @@ function Get-NSPConditionalAccessInventory {
         if ($query) { "$Path`?$($query -join '&')" } else { $Path }
     }
 
+    function Show-Step {
+        param([int]$Number, [string]$Text)
+        Write-NSPConditionalAccessProgress -Activity Inventory -Status $Text -Step $Number -Of 14
+    }
+
+    Show-Step 1 'Tenant identity'
     $organization = @((Invoke-NSPGraphRequest -Uri (Get-Query 'organization' -Select 'id,displayName,verifiedDomains,onPremisesSyncEnabled,countryLetterCode'))['value'])[0]
     if ($organization['id'] -ne $context.TenantId) {
         throw "Organization $($organization['id']) does not match the session tenant $($context.TenantId)."
     }
     $defaultDomain = @($organization['verifiedDomains'] | Where-Object { $_ -and $_['isDefault'] })[0]
 
+    Show-Step 2 'Conditional Access policies'
     $policies = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies')
+    Show-Step 3 "Named locations ($($policies.Count) policies read)"
     $namedLocations = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/namedLocations')
+    Show-Step 4 'Security groups'
     $groups = @(Invoke-NSPGraphCollection -Uri (Get-Query 'groups' "securityEnabled eq true" 'id,displayName,onPremisesSyncEnabled,mailEnabled,securityEnabled,groupTypes'))
+    Show-Step 5 "Breakglass accounts ($($groups.Count) groups read)"
     $breakGlass = @(Invoke-NSPGraphCollection -Uri (Get-Query 'users' "startswith(displayName,'breakglass') or startswith(userPrincipalName,'breakglass')" 'id,displayName,userPrincipalName,accountEnabled,onPremisesSyncEnabled'))
+    Show-Step 6 'Directory roles'
     $roleTemplates = @(Invoke-NSPGraphCollection -Uri (Get-Query 'directoryRoleTemplates' -Select 'id,displayName'))
-    $strengths = @(Invoke-NSPGraphCollection -Uri 'policies/authenticationStrengthPolicies' | Where-Object { $_['policyType'] -eq 'custom' } | ForEach-Object {
+    Show-Step 7 'Authentication strengths'
+    $strengths =@(Invoke-NSPGraphCollection -Uri 'policies/authenticationStrengthPolicies' | Where-Object { $_['policyType'] -eq 'custom' } | ForEach-Object {
             [ordered]@{ id = $_['id']; displayName = $_['displayName']; policyType = $_['policyType']; allowedCombinations = @($_['allowedCombinations']) }
         })
     # The Temporary Access Pass method settings, for the TAP-only registration policies. A read
     # failure is recorded, not thrown: the preflight reports it as unverified.
+    Show-Step 8 'Temporary Access Pass settings'
     $tapMethod = try {
         $tap = Invoke-NSPGraphRequest -Uri 'policies/authenticationMethodsPolicy/authenticationMethodConfigurations/TemporaryAccessPass'
         [ordered]@{
@@ -85,6 +98,7 @@ function Get-NSPConditionalAccessInventory {
         [ordered]@{ Available = $false; Reason = "$_" }
     }
     # Security Defaults: while on, Graph refuses to turn a Conditional Access policy On.
+    Show-Step 9 'Security Defaults'
     $securityDefaults = try {
         $defaults = Invoke-NSPGraphRequest -Uri 'policies/identitySecurityDefaultsEnforcementPolicy'
         [ordered]@{ Available = $true; IsEnabled = [bool]$defaults['isEnabled'] }
@@ -121,6 +135,7 @@ function Get-NSPConditionalAccessInventory {
         'd29b2b05-8046-44ba-8758-1e26182fcf32' = 'Directory Synchronization Accounts'
         'a92aed5d-d78a-4d16-b381-09adb37eb3b0' = 'On Premises Directory Sync Account'
     }
+    Show-Step 10 'Directory sync accounts'
     $syncAccounts = foreach ($roleId in $syncRoles.Keys | Sort-Object) {
         $assignments = @(Invoke-NSPGraphCollection -Uri (Get-Query 'roleManagement/directory/roleAssignments' "roleDefinitionId eq '$roleId'" 'principalId,roleDefinitionId'))
         foreach ($principalId in @($assignments | ForEach-Object { $_['principalId'] } | Sort-Object -Unique)) {
@@ -142,7 +157,10 @@ function Get-NSPConditionalAccessInventory {
             }
         }
     }
+    $done = 0
     $referencedUsers = foreach ($id in $references.Keys) {
+        $done++
+        Show-Step 11 "Users named in policies: $done of $($references.Count)"
         & $lookupUser $id | Select-Object *,
             @{ Name = 'ExcludedBy'; Expression = { $references[$id]['exclude'].ToArray() } },
             @{ Name = 'IncludedBy'; Expression = { $references[$id]['include'].ToArray() } },
@@ -153,8 +171,11 @@ function Get-NSPConditionalAccessInventory {
     # chosen from, so the preflight can tell whether a group- or role-scoped policy reaches it.
     $memberships = [ordered]@{}
     $memberIds = @(@($breakGlass | ForEach-Object { $_['id'] }) + @($referencedUsers | Where-Object Status -eq 'Found' | ForEach-Object Id) | Sort-Object -Unique)
+    $done = 0
     foreach ($id in $memberIds) {
-        $memberOf = @(Invoke-NSPGraphCollection -Uri "users/$id/transitiveMemberOf?`$select=id,roleTemplateId")
+        $done++
+        Show-Step 12 "Group and role memberships: $done of $($memberIds.Count) accounts"
+        $memberOf =@(Invoke-NSPGraphCollection -Uri "users/$id/transitiveMemberOf?`$select=id,roleTemplateId")
         $memberships[$id] = [ordered]@{
             Groups = @($memberOf | Where-Object { $_['@odata.type'] -eq '#microsoft.graph.group' } | ForEach-Object { $_['id'] })
             Roles = @($memberOf | Where-Object { $_['@odata.type'] -eq '#microsoft.graph.directoryRole' } | ForEach-Object { $_['roleTemplateId'] })
@@ -164,6 +185,7 @@ function Get-NSPConditionalAccessInventory {
     $applications = [ordered]@{}
     $ambiguous = [System.Collections.Generic.List[object]]::new()
     $notFound = [System.Collections.Generic.List[string]]::new()
+    Show-Step 13 "Applications the templates name ($(@($ApplicationName).Count))"
     foreach ($name in $ApplicationName) {
         $matched = @(Invoke-NSPGraphCollection -Uri (Get-Query 'servicePrincipals' "displayName eq '$($name -replace "'", "''")'" 'id,appId,displayName'))
         switch ($matched.Count) {
@@ -212,10 +234,12 @@ function Get-NSPConditionalAccessInventory {
     }
 
     if ($Save) {
+        Show-Step 14 'Saving'
         $directory = Join-Path (Get-NSPConditionalAccessLocalPath -Kind Inventory -ConfigRoot $ConfigRoot) $context.TenantId
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         $inventory.SavedPath = Join-Path $directory ((Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss') + '.json')
         ConvertTo-Json -InputObject $inventory -Depth 32 | Set-Content -LiteralPath $inventory.SavedPath -Encoding UTF8
     }
+    Write-NSPConditionalAccessProgress -Activity Inventory -Completed
     $inventory
 }

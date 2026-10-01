@@ -16,6 +16,9 @@ The dashboard (`.\Start-NSPConditionalAccess.ps1`) is the usual way in:
 - **N, new tenant.** Registers the app, signs in, takes an inventory, and builds the profile, in
   that order.
 - **A, all tools.** Every single step by category.
+- **Progress.** Anything slow shows a PowerShell progress bar saying what it is doing and whether it
+  reads or writes: the inventory (each step), a run (each item and stage, and the read-back
+  waits), sign-in logs, coverage, travel overlap, and planning. Sign-ins say they wait on the browser.
 - **Fresh inventories.** The dashboard takes one (read-only) when it opens signed in, after you
   sign in, and after any run.
 

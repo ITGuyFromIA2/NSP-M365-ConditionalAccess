@@ -83,6 +83,9 @@
   - **Inventories.** A fresh read-only one is taken on opening and after every run.
   - **Prompts.** The plan review explains each policy and can approve all listed items. Country
     prompts link the ISO code list and confirm country names.
+  - **Progress.** A refresh clears the screen to an "Updating the inventory" banner. Slow work
+    shows a PowerShell progress bar with the current step: inventory, run stages and read-back
+    waits, sign-in logs, coverage, travel overlap, planning. Sign-ins say they wait on the browser.
   - **Fix.** Dashboard runs now pass `ConfigRoot` through.
 - Requires NSP.Console 0.1.1 (menus with lettered keys and help, header, rules, colored segments,
   screen clearing, folded from the IPSec Master Orchestrator). The loader passes over an older

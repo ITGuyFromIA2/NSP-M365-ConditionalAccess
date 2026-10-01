@@ -73,6 +73,7 @@ function Get-NSPConditionalAccessCoverage {
     }
     if ($context) {
         if ($context.TenantId -ne $result.TenantId) { throw "The Graph session is for tenant $($context.TenantId), but the profile is for $($result.TenantId)." }
+        Write-NSPConditionalAccessProgress -Activity Coverage -Status 'Coverage groups (EnableMFA, RestrictExternal, MFACatchAll)' -Step 1 -Of 4
         foreach ($slot in $coverageSlots) {
             $slotGroups[$slot] = @(foreach ($id in Get-List (Get-Value $groups $slot) 'Ids') {
                     Invoke-NSPGraphRequest -Uri "groups/$id`?`$select=id,displayName,onPremisesSyncEnabled,onPremisesSecurityIdentifier,onPremisesSamAccountName"
@@ -100,6 +101,7 @@ function Get-NSPConditionalAccessCoverage {
         $errors = [System.Collections.Generic.List[string]]::new()
         foreach ($slot in $coverageSlots) {
             foreach ($group in $slotGroups[$slot]) {
+                Write-NSPConditionalAccessProgress -Activity Coverage -Status "Members of $(Get-Value $group 'displayName')" -Step 2 -Of 4
                 try {
                     foreach ($member in Invoke-NSPGraphCollection -Uri "groups/$(Get-Value $group 'id')/transitiveMembers/microsoft.graph.user?`$select=id") { $covered[(Get-Value $member 'id')] = $true }
                 } catch { $errors.Add("Members of $(Get-Value $group 'displayName') ($slot) could not be read: $_") }
@@ -111,6 +113,7 @@ function Get-NSPConditionalAccessCoverage {
         else { $cloud.TargetProblem = 'The MFACatchAll slot has no cloud-only group (its _azure companion). Create it with a deployment plan to cover cloud-only users.' }
 
         $filter = if ($settings.IncludeGuests) { 'accountEnabled eq true' } else { "accountEnabled eq true and userType eq 'Member'" }
+        Write-NSPConditionalAccessProgress -Activity Coverage -Status 'Enabled users in Entra' -Step 3 -Of 4
         $users = @(Invoke-NSPGraphCollection -Uri "users?`$filter=$([uri]::EscapeDataString($filter))&`$select=id,userPrincipalName,displayName,onPremisesSyncEnabled,onPremisesSamAccountName,userType")
         $cloud.UsersEvaluated = $users.Count
         $uncovered = @($users | Where-Object {
@@ -138,6 +141,7 @@ function Get-NSPConditionalAccessCoverage {
             $identities[$slot] = if ($synced -and (Get-Value $synced 'onPremisesSecurityIdentifier')) { Get-Value $synced 'onPremisesSecurityIdentifier' }
             else { Get-Value (Get-Value $groups $slot) 'DefaultName' }
         }
+        Write-NSPConditionalAccessProgress -Activity Coverage -Status 'Users and groups in Active Directory' -Step 4 -Of 4
         try {
             $data = Get-NSPConditionalAccessAdCoverageData -CoverageGroups $identities -ExemptGroup $settings.ExemptGroup
             $covered = @{}
@@ -161,6 +165,7 @@ function Get-NSPConditionalAccessCoverage {
         $result.ActiveDirectory = [pscustomobject]$ad
     }
 
+    Write-NSPConditionalAccessProgress -Activity Coverage -Completed
     if ($Save -and $PSCmdlet.ShouldProcess($result.TenantId, 'Save coverage result')) {
         $result.Path = Join-Path (Join-Path (Get-NSPConditionalAccessLocalPath -Kind Coverage -ConfigRoot $ConfigRoot) $result.TenantId) ((Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss') + '.json')
         Save-NSPConditionalAccessJson -InputObject $result -Path $result.Path

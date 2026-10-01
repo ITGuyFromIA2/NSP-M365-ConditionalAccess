@@ -24,7 +24,9 @@ function Invoke-NSPConditionalAccessGuidedDeployment {
         $state = $Session.State
         if (-not $state.Inventory) { throw 'No saved inventory yet. Sign in (C), and the dashboard takes one.' }
         if (-not $state.ProfilePath) { throw 'No tenant profile yet. Use All tools > Tenant profile > Build the profile, or N for a new tenant.' }
+        Write-NSPConditionalAccessProgress -Activity Dashboard -Status 'Planning: comparing the templates with the inventory'
         $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $state.Inventory.FullName -TenantProfile $state.ProfilePath -Save -ConfigRoot $Session.ConfigRoot
+        Write-NSPConditionalAccessProgress -Activity Dashboard -Completed
 
         $byId = @{}
         foreach ($item in $plan.Items) { $byId[$item.ItemId] = $item }
@@ -58,6 +60,6 @@ function Invoke-NSPConditionalAccessGuidedDeployment {
         Write-NSPConsoleLine ''
         Write-NSPConsoleLine "  $($waiting.Count) item(s) were waiting for what just ran: $(@($waiting | ForEach-Object { $_.ItemId }) -join ', ')." -Role Heading
         if (-not (Read-NSPConfirm -Prompt 'Take a fresh inventory and plan them now?' -DefaultYes)) { return }
-        if (-not (Invoke-NSPConditionalAccessDashboardInventory -Session $Session -Reason 'Re-reading the tenant')) { return }
+        if (-not (Invoke-NSPConditionalAccessDashboardInventory -Session $Session -Reason 'Re-reading the tenant for the next step')) { return }
     }
 }

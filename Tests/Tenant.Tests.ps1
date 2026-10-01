@@ -93,7 +93,10 @@ Describe 'Get-NSPConditionalAccessInventory' {
     }
 
     It 'reads only, and captures tenant identity and hybrid state' {
+        Mock Write-Progress { } -ModuleName NSP.M365.ConditionalAccess
         $inventory = Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive
+        Should -Invoke Write-Progress -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Activity -like 'Updating the inventory*' -and $Status -like 'Conditional Access policies*' -and $PercentComplete -gt 0 } -Because 'each step shows on a progress bar'
+        Should -Invoke Write-Progress -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Activity -like 'Updating the inventory*' -and $Completed } -Because 'the bar is removed when done'
         $inventory.TenantId | Should -Be 'tenant-1'
         $inventory.TenantDomain | Should -Be 'fixture.onmicrosoft.com'
         $inventory.Hybrid | Should -BeTrue

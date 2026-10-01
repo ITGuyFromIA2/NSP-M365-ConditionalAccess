@@ -127,6 +127,7 @@ Describe 'Start-NSPConditionalAccess' {
         Use-Answers @('Health', $null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
         Should -Invoke Get-NSPConditionalAccessInventory -Times 2 -Exactly -ModuleName NSP.M365.ConditionalAccess
+        Should -Invoke Write-NSPConsoleHeader -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Title -eq 'Updating the inventory' } -Because 'a refresh says so on a cleared screen before the dashboard is redrawn'
     }
 
     It 'sets up a new tenant from N: registers, signs in as the tool''s app, inventories, and builds the profile' {

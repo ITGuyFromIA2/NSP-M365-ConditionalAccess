@@ -64,24 +64,32 @@ function Start-NSPConditionalAccess {
         Read-NSPMenu -Prompt 'Tenant' -Choices $choices -CancelLabel 'Quit'
     }
     function Wait-Operator { Read-NSPConditionalAccessText -Prompt 'Press Enter to return' | Out-Null }
+    function Invoke-Waiting {
+        # Sign-ins and registration wait on the operator in a browser window or on a device code;
+        # say so on screen and on the progress bar until they return.
+        param([string]$Status, [scriptblock]$Work)
+        Write-NSPConsoleLine "  $Status" -Role Heading
+        Write-NSPConditionalAccessProgress -Activity SignIn -Status $Status
+        try { & $Work } finally { Write-NSPConditionalAccessProgress -Activity SignIn -Completed }
+    }
     function Connect-Tenant {
         param([string]$TenantId)
+        $target = $TenantId
         $deviceCode = Read-NSPConfirm -Prompt 'Use a device code instead of the sign-in window?'
-        Connect-NSPConditionalAccessGraph -Tenant $TenantId -UseDeviceCode:$deviceCode -ConfigRoot $ConfigRoot | Out-Null
+        Invoke-Waiting -Status 'Signing in as the tool''s app: finish the sign-in in the browser window (or with the device code below).' -Work { Connect-NSPConditionalAccessGraph -Tenant $target -UseDeviceCode:$deviceCode -ConfigRoot $ConfigRoot | Out-Null }
         Write-NSPConsoleLine '  Signed in.' -Role Success
         $session.InventoryWanted = $true
     }
     function Register-Tenant {
         # Registration signs in through Microsoft Graph PowerShell's app (as an administrator who
         # can consent); afterwards the session must be the tool's own app again.
-        $planned = Register-NSPConditionalAccessAppRegistration -ConfigRoot $ConfigRoot
+        $planned = Invoke-Waiting -Status 'Checking the app registration: sign in as an administrator in the browser window, then wait while Graph is read.' -Work { Register-NSPConditionalAccessAppRegistration -ConfigRoot $ConfigRoot }
         $planned | Format-List Status, TenantDomain, AppName, ClientId, Actions, Message | Out-Host
         if ($planned.Status -eq 'PlanOnly' -and (Read-NSPConfirm -Prompt 'Apply these actions?')) {
-            $done = Register-NSPConditionalAccessAppRegistration -TenantId $planned.TenantId -Execute -ConfigRoot $ConfigRoot
+            $done = Invoke-Waiting -Status 'Registering the tool''s app (writing the app registration and its consent through Graph).' -Work { Register-NSPConditionalAccessAppRegistration -TenantId $planned.TenantId -Execute -ConfigRoot $ConfigRoot }
             Write-NSPConsoleLine "  $($done.Status)." -Role Success
-            Write-NSPConsoleLine '  Signing in again as the tool''s app...' -Role Muted
             try {
-                Connect-NSPConditionalAccessGraph -Tenant $planned.TenantId -ConfigRoot $ConfigRoot | Out-Null
+                Invoke-Waiting -Status 'Signing in again as the tool''s app: finish the sign-in in the browser window.' -Work { Connect-NSPConditionalAccessGraph -Tenant $planned.TenantId -ConfigRoot $ConfigRoot | Out-Null }
                 Write-NSPConsoleLine '  Signed in.' -Role Success
                 $session.InventoryWanted = $true
             } catch { Write-NSPConsoleLine "  Sign-in as the tool's app did not complete: $_ Press C to sign in." -Role Warning }
@@ -168,8 +176,7 @@ function Start-NSPConditionalAccess {
         if ($null -ne $session.RunsMarker -and $session.State.RunsMarker -ne $session.RunsMarker) { $session.InventoryWanted = $true }
         $session.RunsMarker = $session.State.RunsMarker
         if ($session.InventoryWanted -and $session.State.Connected) {
-            Clear-NSPConsole
-            Invoke-NSPConditionalAccessDashboardInventory -Session $session | Out-Null
+            Invoke-NSPConditionalAccessDashboardInventory -Session $session -Screen | Out-Null
         }
 
         Show-NSPConditionalAccessDashboard -Session $session

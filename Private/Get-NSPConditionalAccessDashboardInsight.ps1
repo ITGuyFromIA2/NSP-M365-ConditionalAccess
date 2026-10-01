@@ -33,6 +33,7 @@ function Get-NSPConditionalAccessDashboardInsight {
     $findings = @()
     $problem = $null
     try {
+        Write-NSPConditionalAccessProgress -Activity Dashboard -Status 'Comparing every template with the inventory' -Step 1 -Of 2
         $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $inventory -TenantProfile $State.Profile -ConfigRoot $ConfigRoot -WhatIf:$false
         $names = @{}
         foreach ($definition in Get-NSPConditionalAccessDefinition) { $names[$definition['Id']] = $definition['Name'] }
@@ -69,11 +70,13 @@ function Get-NSPConditionalAccessDashboardInsight {
                     LiveState = $item.LiveState
                 }
             } | Sort-Object Family, Id)
+        Write-NSPConditionalAccessProgress -Activity Dashboard -Status 'Lockout and breakglass checks' -Step 2 -Of 2
         $findings = @(Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $State.Profile)
     } catch {
         $problem = "$_"
     }
 
+    Write-NSPConditionalAccessProgress -Activity Dashboard -Completed
     $insight = [pscustomobject]@{ Policies = $rows; Findings = $findings; Problem = $problem; Inventory = $inventory }
     $Cache['Insight'] = $insight
     $Cache['InsightStamp'] = $stamp

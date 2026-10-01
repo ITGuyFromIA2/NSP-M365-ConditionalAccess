@@ -223,6 +223,7 @@ function Invoke-NSPConditionalAccessRunStage {
                 $hash = if ($live) { Get-NSPConditionalAccessPolicyHash -Canonical $canonical } else { $null }
                 $settled = $live -and $hash -eq $Item.DesiredHash -and (Get-Value $live 'displayName') -ceq $desiredName
                 if ($settled -or $attempt -ge $delays.Count) { break }
+                Write-NSPConditionalAccessProgress -Activity Run -Status "$($Item.ItemId): waiting $($delays[$attempt]) s for Graph to show the change (re-read $($attempt + 1) of $($delays.Count))"
                 Start-Sleep -Seconds $delays[$attempt]
                 $attempt++
             }
@@ -276,6 +277,7 @@ function Invoke-NSPConditionalAccessRunStage {
             while ($true) {
                 $live = Get-LivePolicy $Item.LiveObjectId
                 if (($live -and (Get-Value $live 'state') -eq $desiredState) -or $attempt -ge $delays.Count) { break }
+                Write-NSPConditionalAccessProgress -Activity Run -Status "$($Item.ItemId): waiting $($delays[$attempt]) s for Graph to show the change (re-read $($attempt + 1) of $($delays.Count))"
                 Start-Sleep -Seconds $delays[$attempt]
                 $attempt++
             }
@@ -324,6 +326,7 @@ function Invoke-NSPConditionalAccessRunStage {
                 $location = Invoke-NSPGraphRequest -Uri "identity/conditionalAccess/namedLocations/$($Item.LiveObjectId)"
                 $key = Get-NSPConditionalAccessIpLocationKey -Location $location
                 if ($key -eq $Item.DesiredHash -or $attempt -ge $delays.Count) { break }
+                Write-NSPConditionalAccessProgress -Activity Run -Status "$($Item.ItemId): waiting $($delays[$attempt]) s for Graph to show the change (re-read $($attempt + 1) of $($delays.Count))"
                 Start-Sleep -Seconds $delays[$attempt]
                 $attempt++
             }
@@ -364,6 +367,7 @@ function Invoke-NSPConditionalAccessRunStage {
             while ($true) {
                 $current = [bool](Get-Value (Invoke-NSPGraphRequest -Uri 'policies/identitySecurityDefaultsEnforcementPolicy') 'isEnabled')
                 if ($current -eq $wanted -or $attempt -ge $delays.Count) { break }
+                Write-NSPConditionalAccessProgress -Activity Run -Status "$($Item.ItemId): waiting $($delays[$attempt]) s for Graph to show the change (re-read $($attempt + 1) of $($delays.Count))"
                 Start-Sleep -Seconds $delays[$attempt]
                 $attempt++
             }

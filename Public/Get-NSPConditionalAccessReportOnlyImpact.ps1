@@ -49,6 +49,7 @@ function Get-NSPConditionalAccessReportOnlyImpact {
     $next = "auditLogs/signIns?`$filter=$([uri]::EscapeDataString("createdDateTime ge $since"))&`$top=999"
     try {
         while ($next -and $result.SignInsRead -lt $MaxSignIns) {
+            Write-NSPConditionalAccessProgress -Activity Impact -Status "Last $Days day(s): $($result.SignInsRead) sign-ins read" -Step $result.SignInsRead -Of $MaxSignIns
             $page = Invoke-NSPGraphRequest -Uri $next
             foreach ($signIn in @(Get-Value $page 'value')) {
                 if ($null -eq $signIn) { continue }
@@ -82,6 +83,7 @@ function Get-NSPConditionalAccessReportOnlyImpact {
         else { "Sign-in logs could not be read: $message" }
     }
 
+    Write-NSPConditionalAccessProgress -Activity Impact -Completed
     $result.Policies = @($stats.Keys | ForEach-Object {
             $entry = $stats[$_]
             [pscustomobject][ordered]@{

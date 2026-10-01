@@ -62,7 +62,22 @@ function Invoke-NSPConditionalAccessDeploymentRun {
     $journal.Status = 'InProgress'
     Save-Journal
     $paused = $false
+    $position = 0
+    $total = @($journal.Items).Count
+    # Plain words for the progress bar; anything not listed shows its stage name.
+    $stageWords = @{
+        VerifyTarget = 're-reading the tenant to check nothing changed since the plan'
+        VerifyState = 're-reading the policy to check nothing changed since the plan'
+        CreatePolicy = 'creating the policy (report-only)'; PatchPolicy = 'updating the policy'; PatchState = 'changing the policy state'
+        ConfirmApplied = 'reading back what Graph stored'; ConfirmState = 'reading back the state'
+        RecordOwnership = 'recording ownership'; BindProfile = 'recording it in the tenant profile'
+        CreateGroup = 'creating the group'; CreateNamedLocation = 'creating the named location'; DeleteNamedLocation = 'deleting the named location'
+        PatchNamedLocation = 'updating the named location'; VerifyTrustedLocation = 're-reading the location'; ConfirmTrustedLocation = 'reading back the location'
+        VerifySecurityDefaults = 'reading Security Defaults'; PatchSecurityDefaults = 'changing Security Defaults'; ConfirmSecurityDefaults = 'reading back Security Defaults'
+        AddMember = 'adding the user'; VerifyMember = 'checking the user'; DeletePolicy = 'deleting the policy'; WriteOnPremScript = 'writing the on-premises script'
+    }
     foreach ($item in $journal.Items) {
+        $position++
         if ($item.Result -in $done) { continue }
         if (-not $PSCmdlet.ShouldProcess("tenant $($journal.TenantDomain) ($($journal.TenantId))", "$($item.Action): $($item.DisplayName)")) {
             $paused = $true
@@ -70,6 +85,8 @@ function Invoke-NSPConditionalAccessDeploymentRun {
         }
         foreach ($stage in $item.Stages) {
             if ($stage.Status -eq 'Succeeded') { continue }
+            $words = if ($stageWords.ContainsKey($stage.Name)) { $stageWords[$stage.Name] } else { $stage.Name }
+            Write-NSPConditionalAccessProgress -Activity Run -Status "$($item.ItemId): $words" -Step $position -Of $total
             $stage.Status = 'Running'; $stage.StartedAtUtc = Get-Now; $stage.Message = $null
             Save-Journal
             try {
@@ -81,6 +98,7 @@ function Invoke-NSPConditionalAccessDeploymentRun {
                 $item.Result = 'Failed'
                 $journal.Status = 'Failed'
                 Save-Journal
+                Write-NSPConditionalAccessProgress -Activity Run -Completed
                 throw "Run stopped: $($item.ItemId) failed at $($stage.Name): $_ Fix the cause and run again to resume from this stage."
             }
         }
@@ -88,6 +106,7 @@ function Invoke-NSPConditionalAccessDeploymentRun {
         Save-Journal
     }
 
+    Write-NSPConditionalAccessProgress -Activity Run -Completed
     $journal.Status = if ($paused) { 'Paused' }
     elseif (@($journal.Items | Where-Object Result -eq 'NeedsReview').Count) { 'CompletedWithReview' }
     elseif (@($journal.Items | Where-Object Result -eq 'OperatorActionRequired').Count) { 'OperatorActionRequired' }

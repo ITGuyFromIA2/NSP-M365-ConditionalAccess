@@ -33,6 +33,8 @@ function Invoke-NSPConditionalAccessDashboardRun {
         Write-NSPConsoleLine "  Not run. The approved run is saved and shows under 'Undo or resume a run': $RunPath" -Role Muted
         return $false
     }
+    Write-NSPConsoleRule -Title 'Running'
+    Write-NSPConsoleLine '  Writing to the tenant through Graph, one item at a time. The progress bar shows each step; each item asks first (A answers yes to all).' -Role Heading
     try {
         Invoke-NSPConditionalAccessDeploymentRun -Run $RunPath -Execute -ConfigRoot $ConfigRoot | Format-Table ItemId, Result, Message, Notes -Wrap | Out-Host
     } catch {

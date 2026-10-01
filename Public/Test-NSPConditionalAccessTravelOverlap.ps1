@@ -31,7 +31,10 @@ function Test-NSPConditionalAccessTravelOverlap {
 
     $membership = @{}
     $users = @{}
+    $position = 0
     foreach ($entry in $active) {
+        $position++
+        Write-NSPConditionalAccessProgress -Activity Overlap -Status "Members of travel entry $($entry.Key)" -Step $position -Of $active.Count
         foreach ($groupId in $entry.Ids) {
             foreach ($member in Invoke-NSPGraphCollection -Uri "groups/$groupId/transitiveMembers/microsoft.graph.user?`$select=id,userPrincipalName,displayName") {
                 $userId = Get-Value $member 'id'
@@ -41,6 +44,7 @@ function Test-NSPConditionalAccessTravelOverlap {
             }
         }
     }
+    Write-NSPConditionalAccessProgress -Activity Overlap -Completed
     foreach ($userId in @($membership.Keys | Sort-Object)) {
         $entries = @($membership[$userId])
         if ($entries.Count -lt 2) { continue }

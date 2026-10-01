@@ -10,7 +10,7 @@ function Write-NSPConditionalAccessProgress {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('Dashboard', 'Inventory', 'Run', 'Impact', 'Coverage', 'Overlap', 'SignIn')][string]$Activity,
+        [Parameter(Mandatory)][ValidateSet('Dashboard', 'Inventory', 'Run', 'Impact', 'Coverage', 'Overlap', 'SignIn', 'PublicAddress')][string]$Activity,
         [string]$Status = 'Working',
         [int]$Step,
         [int]$Of,
@@ -25,6 +25,7 @@ function Write-NSPConditionalAccessProgress {
         Coverage = @(5, 'Checking MFA coverage (reading users and groups)')
         Overlap = @(6, 'Checking travel group members (Graph)')
         SignIn = @(7, 'Signing in')
+        PublicAddress = @(8, 'Looking up this computer''s public IP address (internet)')
     }
     $id, $title = $bars[$Activity]
     # A call without -Of (a retry wait inside a stage) keeps the bar's last position.

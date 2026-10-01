@@ -160,11 +160,33 @@ function Get-NSPConditionalAccessDashboardTask {
                         $ranges = @($_.ipRanges | ForEach-Object { $_.cidrAddress }) -join ', '
                         [pscustomobject]@{ Label = "$($_.displayName) $(if ($_.isTrusted) { '[trusted]' } else { '[not trusted]' })"; Value = $_.displayName; Help = $ranges }
                     })
+                # This computer's public address, for the common case of adding where the tool runs.
+                $here = Get-NSPConditionalAccessPublicAddress
+                $hereIn = @()
+                if ($here) {
+                    $hereIn = @($locations | Where-Object { @($_.ipRanges | ForEach-Object { $_.cidrAddress }) -contains "$($here.IP)/32" } | ForEach-Object { $_.displayName })
+                    $line = @(, @('  This computer''s public IP: ', 'Muted')) + @(, @($here.IP, 'Accent')) + @(, @("  (via $($here.Source))", 'Muted'))
+                    if ($hereIn.Count) { $line += , @("  already in: $($hereIn -join ', ')", 'Success') }
+                    Write-NSPConsoleSegment -Segment $line
+                } else {
+                    Write-NSPConsoleLine '  This computer''s public IP could not be looked up (no lookup service answered); type addresses instead.' -Role Muted
+                }
+                Write-NSPConsoleLine ''
                 $choices += [pscustomobject]@{ Key = 'N'; Label = 'New location (another office)'; Value = '<new>' }
+                if ($here -and -not $hereIn.Count) {
+                    $choices += [pscustomobject]@{ Key = 'A'; Label = "Add this computer's public IP ($($here.IP))"; Value = '<here>'
+                        Help = "Run at NetSys, this is NetSys's address: trusting it makes sign-ins from the NetSys office count as this client's office. Over a VPN it is the VPN's exit address."
+                    }
+                }
                 $name = Read-NSPMenu -Prompt 'Which location?' -CancelLabel 'Back' -Choices $choices
                 if (-not $name) { return }
                 $planArgs = @{ Inventory = $inventory; Save = $true; ConfigRoot = $s.ConfigRoot }
-                if ($name -eq '<new>') {
+                if ($name -eq '<here>') {
+                    if ($locations.Count) { Write-NSPConsoleLine "  Existing locations: $(@($locations | ForEach-Object { $_.displayName }) -join ', '). Use one of these names to add the address to it." -Role Muted }
+                    $name = Read-NSPConditionalAccessText -Prompt "Name of the location for $($here.IP) (for example NetSys office)"
+                    if (-not $name) { return }
+                    $planArgs.AddRange = @($here.IP)
+                } elseif ($name -eq '<new>') {
                     $name = Read-NSPConditionalAccessText -Prompt 'Name for the location (for example Main office)'
                     if (-not $name) { return }
                     $add = Read-NSPConditionalAccessText -Prompt 'Public IP addresses or ranges, comma separated'

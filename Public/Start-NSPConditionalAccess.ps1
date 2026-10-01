@@ -211,6 +211,7 @@ function Start-NSPConditionalAccess {
                 '<all>' { Show-AllTools }
                 default {
                     $task = @($tasks | Where-Object { $_.Id -eq $choice })[0]
+                    if (-not $task) { continue }
                     & $task.Action $session
                     Wait-Operator
                 }

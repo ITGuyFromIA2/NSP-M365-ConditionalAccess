@@ -208,6 +208,16 @@ Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId $plan.Items[0].Ite
 
 To find the office's public address, search the web for "what is my IP" from a PC in the office.
 
+The dashboard's "Update trusted locations" task looks up this computer's public address itself.
+It asks api.ipify.org, then ifconfig.me, then icanhazip.com, as the FCT troubleshooter does. It
+offers **A, add this computer's public IP**, then asks for a location name; an existing name adds
+the address to that location.
+
+Run at NetSys, that address is NetSys's. Trusting it in a client tenant makes sign-ins from the
+NetSys office count as that client's office: no MFA from there under NSP-BASE-MFA-01, and office-only
+staff allowed. Over a VPN it is the VPN's exit address. The option is not offered when the address
+is already in a location.
+
 ## Security-info registration (TAP)
 
 How registering MFA methods is protected is a per-tenant choice:

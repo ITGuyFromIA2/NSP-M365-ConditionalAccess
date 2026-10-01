@@ -217,6 +217,50 @@ Describe 'Start-NSPConditionalAccess' {
     }
 }
 
+Describe 'Trusted locations task' {
+    BeforeEach {
+        Use-Output
+        Mock Read-NSPConditionalAccessText { 'NetSys office' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Invoke-NSPConditionalAccessPlanReview { 0 } -ModuleName NSP.M365.ConditionalAccess
+        Mock New-NSPConditionalAccessTrustedLocationPlan { [pscustomobject]@{ Path = 'plan.json' } } -ModuleName NSP.M365.ConditionalAccess
+    }
+
+    It 'offers this computer''s public IP, warns whose address it is, and plans it under the name given' {
+        $config = Initialize-ConfigRoot
+        Mock Get-NSPConditionalAccessPublicAddress { [pscustomobject]@{ IP = '203.0.113.50'; Source = 'https://api.ipify.org' } } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('TrustedLocations', '<here>', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Get-Screen | Should -Match 'This computer''s public IP: 203\.0\.113\.50'
+        Should -Invoke Read-NSPMenu -ModuleName NSP.M365.ConditionalAccess -ParameterFilter {
+            $Prompt -eq 'Which location?' -and @($Choices | Where-Object { $_.Value -eq '<here>' -and $_.Help -match 'NetSys''s address' }).Count
+        }
+        Should -Invoke New-NSPConditionalAccessTrustedLocationPlan -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Name -eq 'NetSys office' -and @($AddRange) -join ',' -eq '203.0.113.50' }
+    }
+
+    It 'does not offer it when the address is already in a location, or cannot be looked up' {
+        $config = Initialize-ConfigRoot
+        Mock Get-NSPConditionalAccessPublicAddress { [pscustomobject]@{ IP = '192.0.2.1'; Source = 'x' } } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('TrustedLocations', $null, $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Get-Screen | Should -Match 'already in: location-001, location-002'
+        Should -Invoke Read-NSPMenu -ModuleName NSP.M365.ConditionalAccess -Times 0 -ParameterFilter { @($Choices | Where-Object { $_.Value -eq '<here>' }).Count }
+        Mock Get-NSPConditionalAccessPublicAddress { $null } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('TrustedLocations', $null, $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Get-Screen | Should -Match 'could not be looked up'
+    }
+
+    It 'looks the address up from the next service when one fails, and returns nothing when all fail' {
+        $script:asked = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-RestMethod { $script:asked.Add($Uri); if ($Uri -like '*ipify*') { throw 'unreachable' } "198.51.100.9`n" } -ModuleName NSP.M365.ConditionalAccess
+        $found = InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessPublicAddress -TimeoutSeconds 1 }
+        $found.IP | Should -Be '198.51.100.9'
+        $found.Source | Should -Be 'https://ifconfig.me/ip'
+        Mock Invoke-RestMethod { 'not an address' } -ModuleName NSP.M365.ConditionalAccess
+        InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessPublicAddress -TimeoutSeconds 1 } | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Country codes' {
     BeforeEach { Use-Output; Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess }
 

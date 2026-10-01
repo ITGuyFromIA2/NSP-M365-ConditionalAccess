@@ -1,0 +1,312 @@
+function Get-NSPConditionalAccessDashboardTask {
+    <#
+    .SYNOPSIS
+        The dashboard's main screen: "What do you want to do?" Each task explains itself, then runs the whole chain.
+    .DESCRIPTION
+        A task takes the operator from the goal (add travel, trust a new office address) through
+        everything it needs: an explanation, the questions, the plan limited to that task's items,
+        the review, the run, and a fresh inventory, with a second pass when a policy had to wait
+        for a group or location made in the first.
+
+        Each task is Id, Label (short, shown on the main screen), Help (one line), and Action (a
+        scriptblock given the dashboard session). Actions call only the module's commands, so the
+        dashboard adds no write path. The category menus remain under All tools.
+    #>
+    [CmdletBinding()]
+    param()
+
+    @(
+        [pscustomobject]@{ Id = 'Deploy'; Label = 'Deploy policies from the templates'; Help = 'Create or take over the standard policies, in report-only.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Deploy policies from the templates' -Text @(
+                    'Creates the standard policies in this tenant, or takes over ones that already exist under their old names.'
+                    'Everything new starts in report-only: it records what it would have done and blocks or prompts no one.'
+                    '- Groups, locations, or strengths a policy needs come first. You approve those too.'
+                    '- Taking over an existing policy shows every difference before anything changes.'
+                    '> After about a week in report-only, use "Turn policies on".'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
+                $insight = Get-NSPConditionalAccessDashboardInsight -State $s.State -Cache $s.Cache -ConfigRoot $s.ConfigRoot
+                if ($insight.Problem) { throw $insight.Problem }
+                $rows = @($insight.Policies | Where-Object { $_.Family -ne 'TRAVEL' })
+                $number = 0
+                foreach ($row in $rows) {
+                    $number++
+                    Write-NSPConsoleSegment -Segment @(@(('  {0,3}. ' -f $number), 'Key'), @($row.Id, 'Strong', 22), @($row.Status, $row.Role, 20), @($row.Name, 'Normal'))
+                }
+                Write-NSPConsoleLine ''
+                Write-NSPConsoleLine '  "Not deployed" and "Found, not adopted" are the ones to deploy. "Replaced (turn off)" belongs to Turn policies on.' -Role Muted
+                $answer = Read-NSPConditionalAccessText -Prompt 'Which? Numbers separated by commas, A for all that need something, Enter to go back'
+                if (-not $answer) { return }
+                $chosen = if ($answer -ieq 'A') {
+                    @($rows | Where-Object { $_.Action -notin 'NoChange', 'Deselected' } | ForEach-Object { $_.Id })
+                } else {
+                    @($answer -split '[,\s]+' | Where-Object { $_ -match '^\d+$' -and [int]$_ -ge 1 -and [int]$_ -le $rows.Count } | ForEach-Object { $rows[[int]$_ - 1].Id })
+                }
+                if (-not $chosen.Count) { Write-NSPConsoleLine '  Nothing chosen.' -Role Muted; return }
+                Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Deploy policies' -Focus { param($item) $item.Kind -eq 'Policy' -and $item.ItemId -in $chosen }.GetNewClosure()
+            }
+        }
+        [pscustomobject]@{ Id = 'Enforce'; Label = 'Turn policies on'; Help = 'Move report-only policies to On, after the safety checks.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Turn policies on' -Text @(
+                    'Moves policies from report-only to On, one approval each. A policy can be turned on only when:'
+                    '- it still matches its template (what was tested is what gets enforced)'
+                    '- breakglass is excluded and enabled, so no one can be locked out'
+                    'It warns when a policy has been in report-only for less than 7 days, and shows its report-only sign-in results: who it would have blocked or prompted.'
+                    '! If Security Defaults is on, the plan turns it off first in the same run, moments before the first policy goes On.'
+                    '> To go back, use Undo or resume a run (or All tools > Enforce > rollback).'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
+                $promoteArgs = @{ Inventory = $s.State.Inventory.FullName; TenantProfile = $s.State.ProfilePath; Save = $true; ConfigRoot = $s.ConfigRoot }
+                if ($s.State.Connected -and (Read-NSPConfirm -Prompt 'Read the report-only sign-in results first? (recommended; needs Entra ID P1)' -DefaultYes)) {
+                    $days = [int](Read-NSPConditionalAccessText -Prompt 'Days of sign-ins to read' -Default '7')
+                    $impact = Get-NSPConditionalAccessReportOnlyImpact -Days $days -Save -ConfigRoot $s.ConfigRoot
+                    if (-not $impact.Available) { Write-NSPConsoleLine "  $($impact.Reason)" -Role Warning }
+                    else {
+                        $impact.Policies | Format-Table DisplayName, WouldBlock, WouldInterrupt, Satisfied, UsersAffected -Wrap | Out-Host
+                        $promoteArgs.Impact = $impact.Path
+                    }
+                } elseif ($s.State.Impact) {
+                    $promoteArgs.Impact = $s.State.Impact.FullName
+                    Write-NSPConsoleLine "  Using the sign-in results saved $($s.State.Impact.LastWriteTime)." -Role Muted
+                }
+                $plan = New-NSPConditionalAccessPromotionPlan @promoteArgs
+                if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Turn policies on' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Run the approved items now?')) {
+                    if (Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -ConfigRoot $s.ConfigRoot) { $s.InventoryWanted = $true }
+                }
+            }
+        }
+        [pscustomobject]@{ Id = 'Travel'; Label = 'Add travel'; Help = 'Let someone sign in from another country, for a while or for good.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Travel' -Text @(
+                    'The baseline blocks sign-ins from outside the home country. Travel makes an exception for a group of people:'
+                    '- A country: a standing group (Travel-<code>) that may sign in from that country until it is retired.'
+                    '- A trip: every country on the route (layovers too), with an end date; it is retired after.'
+                    'Travelers must use MFA abroad and sign in again regularly. Add people to the travel group in AD or Entra; that is all they need.'
+                    '> The baseline policy keeps blocking them abroad until their travel policy is On (the tool handles the order).'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                $what = Read-NSPMenu -Prompt 'Travel' -CancelLabel 'Back' -Choices @(
+                    [pscustomobject]@{ Label = 'Allow a country (standing)'; Value = 'Country' }
+                    [pscustomobject]@{ Label = 'Add a trip (countries and an end date)'; Value = 'Trip' }
+                    [pscustomobject]@{ Label = 'Import travel policies this tenant already has'; Value = 'Import' }
+                    [pscustomobject]@{ Label = 'List travel entries'; Value = 'List' }
+                    [pscustomobject]@{ Label = 'Retire a travel entry early'; Value = 'Retire' }
+                )
+                $focus = { param($item) $item.ItemId -like 'NSP-TRAVEL-*' -or $item.ItemId -like 'travelgroup*' -or $item.ItemId -like 'location:*' -or $item.ItemId -eq 'NSP-BASE-GEO-01' -or $item.Action -eq 'Retire' }
+                switch ($what) {
+                    'Country' {
+                        $iso = @(Read-NSPConditionalAccessCountry -Prompt 'Country code')
+                        if (-not $iso.Count) { return }
+                        Add-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -Country $iso[0] -Confirm:$false | Format-Table Key, PolicyId, DefaultName | Out-Host
+                    }
+                    'Trip' {
+                        $name = Read-NSPConditionalAccessText -Prompt 'Trip name (for example Smith Germany May)'
+                        if (-not $name) { return }
+                        $countries = @(Read-NSPConditionalAccessCountry -Prompt 'Country codes, comma separated (include layovers)' -Multiple)
+                        if (-not $countries.Count) { return }
+                        $end = $null
+                        while (-not $end) {
+                            $text = Read-NSPConditionalAccessText -Prompt 'Last day of the trip (yyyy-MM-dd)'
+                            if (-not $text) { return }
+                            $parsed = [datetime]::MinValue
+                            if ([datetime]::TryParseExact($text, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed) -and $parsed -ge (Get-Date).Date) { $end = $parsed }
+                            else { Write-NSPConsoleLine '  Enter a date like 2026-10-15, today or later.' -Role Warning }
+                        }
+                        Add-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -TripName $name -Country $countries -EndDate $end -Confirm:$false | Format-Table Key, PolicyId, DefaultName, EndDate | Out-Host
+                    }
+                    'Import' {
+                        Assert-NSPConditionalAccessDashboardReady $s -Inventory
+                        $wanted = @(Import-NSPConditionalAccessTravel -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -WhatIf)
+                        if (-not $wanted.Count) { Write-NSPConsoleLine '  No travel policies found to import.' -Role Muted; return }
+                        $wanted | Format-Table Result, Policy, Key, Group, Notes -Wrap | Out-Host
+                        if (-not @($wanted | Where-Object Result -eq 'Imported').Count -or -not (Read-NSPConfirm -Prompt 'Record the imported entries in the tenant profile?')) { return }
+                        Import-NSPConditionalAccessTravel -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -Confirm:$false | Out-Null
+                    }
+                    'List' {
+                        $entries = @(Get-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath)
+                        if ($entries.Count) { $entries | Format-Table -Wrap | Out-Host } else { Write-NSPConsoleLine '  No travel entries.' -Role Muted }
+                        return
+                    }
+                    'Retire' {
+                        $entries = @(Get-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath | Where-Object Status -eq 'Active')
+                        if (-not $entries.Count) { Write-NSPConsoleLine '  No active travel entries.' -Role Muted; return }
+                        $key = Read-NSPMenu -Prompt 'Entry to retire' -CancelLabel 'Back' -Choices @($entries | ForEach-Object { [pscustomobject]@{ Label = "$($_.Key) $($_.Name) ($($_.Countries))"; Value = $_.Key } })
+                        if (-not $key) { return }
+                        Remove-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -Key $key -Confirm:$false | Out-Null
+                        Write-NSPConsoleLine '  Retiring takes two runs: first the baseline blocks the group abroad again, then the travel policy is deleted. Run this again for the second.' -Role Muted
+                    }
+                    default { return }
+                }
+                Read-NSPConditionalAccessText -Prompt 'Recorded. Press Enter to plan and review the changes' | Out-Null
+                $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
+                Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Travel' -Focus $focus
+            }
+        }
+        [pscustomobject]@{ Id = 'TrustedLocations'; Label = 'Update trusted locations'; Help = 'The office public IP addresses the policies treat as the office.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Trusted locations (office IP addresses)' -Text @(
+                    'A trusted location is a named list of the office''s public IP addresses. The policies treat sign-ins from them as "at the office":'
+                    '- NSP-BASE-MFA-01 asks for MFA only away from the office'
+                    '- NSP-BASE-BLOCK-01 lets office-only staff sign in only from there'
+                    '- NSP-BASE-REG-01 and REG-02 let people set up MFA there'
+                    '! Use the PUBLIC address. From a PC in the office, search the web for "what is my IP". 10.x, 172.16-31.x, and 192.168.x addresses never reach Entra.'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -Inventory
+                $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
+                $locations = @($inventory.NamedLocations | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.ipNamedLocation' } | Sort-Object displayName)
+                $choices = @($locations | ForEach-Object {
+                        $ranges = @($_.ipRanges | ForEach-Object { $_.cidrAddress }) -join ', '
+                        [pscustomobject]@{ Label = "$($_.displayName) $(if ($_.isTrusted) { '[trusted]' } else { '[not trusted]' })"; Value = $_.displayName; Help = $ranges }
+                    })
+                $choices += [pscustomobject]@{ Key = 'N'; Label = 'New location (another office)'; Value = '<new>' }
+                $name = Read-NSPMenu -Prompt 'Which location?' -CancelLabel 'Back' -Choices $choices
+                if (-not $name) { return }
+                $planArgs = @{ Inventory = $inventory; Save = $true; ConfigRoot = $s.ConfigRoot }
+                if ($name -eq '<new>') {
+                    $name = Read-NSPConditionalAccessText -Prompt 'Name for the location (for example Main office)'
+                    if (-not $name) { return }
+                    $add = Read-NSPConditionalAccessText -Prompt 'Public IP addresses or ranges, comma separated'
+                    if (-not $add) { return }
+                    $planArgs.AddRange = @($add -split '[,;\s]+' | Where-Object { $_ })
+                } else {
+                    $change = Read-NSPMenu -Prompt 'Change' -CancelLabel 'Back' -Choices @(
+                        [pscustomobject]@{ Label = 'Add addresses'; Value = 'Add' }
+                        [pscustomobject]@{ Label = 'Remove addresses'; Value = 'Remove' }
+                        [pscustomobject]@{ Label = 'Replace one address with another (a new office IP)'; Value = 'Replace' }
+                        [pscustomobject]@{ Label = 'Stop trusting this location'; Value = 'Untrust' }
+                    )
+                    if (-not $change) { return }
+                    if ($change -in 'Add', 'Replace') { $planArgs.AddRange = @((Read-NSPConditionalAccessText -Prompt 'Addresses to add, comma separated') -split '[,;\s]+' | Where-Object { $_ }) }
+                    if ($change -in 'Remove', 'Replace') { $planArgs.RemoveRange = @((Read-NSPConditionalAccessText -Prompt 'Addresses to remove, exactly as listed, comma separated') -split '[,;\s]+' | Where-Object { $_ }) }
+                    if ($change -eq 'Untrust') { $planArgs.Untrust = $true }
+                }
+                $plan = New-NSPConditionalAccessTrustedLocationPlan -Name $name @planArgs
+                if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Trusted locations' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Run it now?')) {
+                    if (Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -TenantProfile $s.State.ProfilePath -ConfigRoot $s.ConfigRoot) { $s.InventoryWanted = $true }
+                }
+            }
+        }
+        [pscustomobject]@{ Id = 'ProtectRegistration'; Label = 'Protect MFA setup'; Help = 'Choose how people may register MFA: at the office, or with a Temporary Access Pass.'; Action = {
+                param($s)
+                Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                $current = 'TrustedLocations'
+                $options = Get-NSPConditionalAccessMapValue $s.State.Profile 'Options'
+                if ($options -and (Get-NSPConditionalAccessMapValue $options 'Registration')) { $current = Get-NSPConditionalAccessMapValue $options 'Registration' }
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Protect MFA setup (security-info registration)' -Text @(
+                    'Whoever registers MFA first owns the account. These policies decide where and how people may register (or change) their MFA methods.'
+                    "This tenant uses: $current"
+                )
+                $mode = Read-NSPMenu -Prompt 'Choose' -CancelLabel 'Back' -Choices @(
+                    [pscustomobject]@{ Label = "TrustedLocations$(if ($current -eq 'TrustedLocations') { '  (current)' })"; Value = 'TrustedLocations'; Help = 'Register at the office freely; elsewhere needs MFA (NSP-BASE-REG-01). Needs a static office IP.' }
+                    [pscustomobject]@{ Label = "TapOutsideTrusted$(if ($current -eq 'TapOutsideTrusted') { '  (current)' })"; Value = 'TapOutsideTrusted'; Help = 'At the office freely; elsewhere only with a Temporary Access Pass from the helpdesk (NSP-BASE-REG-02).' }
+                    [pscustomobject]@{ Label = "TapEverywhere$(if ($current -eq 'TapEverywhere') { '  (current)' })"; Value = 'TapEverywhere'; Help = 'Always a Temporary Access Pass, even at the office. For offices without a static IP (NSP-BASE-REG-03).' }
+                )
+                if (-not $mode) { return }
+                if ($mode -ne $current) {
+                    Set-NSPConditionalAccessTenantOption -TenantProfile $s.State.ProfilePath -Registration $mode -Confirm:$false | Out-Null
+                    Write-NSPConsoleLine "  Registration = $mode." -Role Success
+                }
+                if ($mode -ne 'TrustedLocations') {
+                    Write-NSPConsoleLine '  A Temporary Access Pass must be enabled in Entra (Protection > Authentication methods > Temporary Access Pass) before the policy can be turned on. The plan shows whether it is.' -Role Muted
+                }
+                Write-NSPConsoleLine '  The policy for the old choice keeps working until the new one is On; then turn the old one off (Turn policies on shows it as "Replaced").' -Role Muted
+                Read-NSPConditionalAccessText -Prompt 'Press Enter to plan and review' | Out-Null
+                $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
+                Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Protect MFA setup' -Focus { param($item) $item.ItemId -like 'NSP-BASE-REG-*' -or $item.ItemId -like '*strength:*' -or $item.ItemId -eq 'group:ExternalRegistration' }
+            }
+        }
+        [pscustomobject]@{ Id = 'Coverage'; Label = 'Find users without MFA coverage'; Help = 'Users in none of the MFA groups; review and add them to MFACatchAll.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Users without MFA coverage' -Text @(
+                    'Every enabled user should be in one of EnableMFA, RestrictExternal, or MFACatchAll; otherwise no MFA policy applies to them.'
+                    'This lists the ones who are not, and offers to add them to MFACatchAll.'
+                    '! Adding someone to MFACatchAll restricts their access (MFA on mobile and for Intune). Read the list before approving.'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $s.State.ProfilePath -Save -ConfigRoot $s.ConfigRoot
+                foreach ($side in 'Cloud', 'ActiveDirectory') {
+                    $result = $coverage.$side
+                    if ($result) { Write-NSPConsoleLine "  $($side): $($result.UsersEvaluated) evaluated, $(@($result.Uncovered).Count) without coverage$(if (-not $result.Evaluated) { " - NOT EVALUATED: $(@($result.Errors) -join ' ')" })" }
+                }
+                $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Save -ConfigRoot $s.ConfigRoot
+                foreach ($reason in @($plan.Held)) { Write-NSPConsoleLine "  Held: $reason" -Role Warning }
+                if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Add users to MFACatchAll' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Add the approved users now? This restricts their access.')) {
+                    Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -TenantProfile $s.State.ProfilePath -ConfigRoot $s.ConfigRoot | Out-Null
+                }
+            }
+        }
+        [pscustomobject]@{ Id = 'Health'; Label = 'Check tenant health'; Help = 'Lockout risks and setup gaps, each explained, from the latest inventory.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Tenant health' -Text @(
+                    'Checks the latest inventory against the tenant profile (read-only, no sign-in needed): lockout risks, breakglass, and what a plan would need.'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
+                $hints = @{
+                    LockoutRisk = 'An On block policy reaches a breakglass account. Exclude breakglass from it now, in the Entra admin center or by adopting it.'
+                    BreakGlassDisabled = 'Enable the breakglass account. No policy is turned on while it is disabled.'
+                    BreakGlassNotExcluded = 'An On policy applies to breakglass. Adopting the policy adds the exclusion.'
+                    BreakGlassSynced = 'Breakglass should be a cloud-only account, so an AD or sync outage cannot lock it out.'
+                    BreakGlassUnverified = 'Take a new inventory so group and role memberships can be checked.'
+                    ServiceAccountNotExcluded = 'A service account would be prompted for MFA it cannot do. Adopting the policy adds the exclusion.'
+                    TapMethodDisabled = 'Enable Temporary Access Pass under Entra > Protection > Authentication methods before turning the registration policy on.'
+                    TapOneTimeOnly = 'Allow multi-use passes in the Temporary Access Pass settings if the helpdesk needs them.'
+                    TapNotForAllUsers = 'Target the Temporary Access Pass method at all users, or some users cannot register.'
+                    SecurityDefaultsEnabled = 'Nothing to do now. "Turn policies on" turns it off at the right moment.'
+                    SecurityDefaultsUnverified = 'Take a new inventory.'
+                    MissingApplication = 'An app a policy names is not in this tenant. Fine if the client does not use it; the policy waits.'
+                    MissingGroupSlot = 'Deploying the policies that need it creates the group.'
+                    MissingCountry = 'Deploying creates the country location.'
+                    MissingStrength = 'Deploying the registration policy creates it.'
+                    OrphanNamedLocation = 'An unused duplicate location. All tools > Deploy offers to delete it.'
+                    StaleExclusion = 'A policy excludes a deleted user. Adopting the policy cleans it up.'
+                    TemplatePolicy = 'Microsoft-managed; left alone.'
+                }
+                $findings = @(Test-NSPConditionalAccessTenant -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath)
+                if (-not $findings.Count) { Write-NSPConsoleLine '  Nothing found.' -Role Success; return }
+                foreach ($severity in 'Error', 'Warning', 'Info') {
+                    $group = @($findings | Where-Object Severity -eq $severity)
+                    if (-not $group.Count) { continue }
+                    $title = switch ($severity) { 'Error' { 'Problems (fix before turning policies on)' } 'Warning' { 'Warnings' } default { 'For information' } }
+                    $role = switch ($severity) { 'Error' { 'Error' } 'Warning' { 'Warning' } default { 'Muted' } }
+                    Write-NSPConsoleRule -Title "$title ($($group.Count))" -Role $role
+                    foreach ($finding in $group) {
+                        Write-NSPConsoleSegment -Segment @(@("  $($finding.Rule)", $role), @("  $($finding.Subject)", 'Strong'))
+                        Write-NSPConsoleLine "      $($finding.Message)"
+                        if ($hints.ContainsKey($finding.Rule)) { Write-NSPConsoleSegment -Segment @(@('      What to do: ', 'Key'), $hints[$finding.Rule]) }
+                    }
+                }
+            }
+        }
+        [pscustomobject]@{ Id = 'UndoResume'; Label = 'Undo or resume a run'; Help = 'Every run is journaled; finish an interrupted one, or reverse one.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Undo or resume a run' -Text @(
+                    'Every run is saved step by step. A run that stopped can be resumed where it left off.'
+                    'Undo makes a plan that reverses a run, item by item, and refuses anything changed since.'
+                )
+                if (-not @($s.State.Runs).Count) { Write-NSPConsoleLine '  No runs yet.' -Role Muted; return }
+                $choices = @($s.State.Runs | Select-Object -First 15 | ForEach-Object {
+                        $note = if ($_.Status -eq 'Pending') { 'approved, never run' } else { $_.Status }
+                        [pscustomobject]@{ Label = "$($_.RunId)  $note, $($_.Items) item(s)"; Value = $_ }
+                    })
+                $run = Read-NSPMenu -Prompt 'Which run?' -CancelLabel 'Back' -Choices $choices
+                if (-not $run) { return }
+                $journal = Get-Content -LiteralPath $run.Path -Raw | ConvertFrom-Json
+                $journal.Items | Format-Table ItemId, Action, Result -Wrap | Out-Host
+                $actions = @()
+                if ($run.Status -in 'Failed', 'Paused', 'InProgress', 'Pending') { $actions += [pscustomobject]@{ Key = 'R'; Label = 'Resume or run it'; Value = 'Resume' } }
+                $actions += [pscustomobject]@{ Key = 'U'; Label = 'Undo it (reviewed like any plan)'; Value = 'Undo' }
+                $what = Read-NSPMenu -Prompt 'Do what?' -CancelLabel 'Back' -Choices $actions
+                if ($what -eq 'Resume') {
+                    if (Invoke-NSPConditionalAccessDashboardRun -RunPath $run.Path -ConfigRoot $s.ConfigRoot) { $s.InventoryWanted = $true }
+                } elseif ($what -eq 'Undo') {
+                    $plan = New-NSPConditionalAccessUndoPlan -Run $run.Path -Save -ConfigRoot $s.ConfigRoot
+                    if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Undo' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Run the approved undo items now?')) {
+                        if (Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -ConfigRoot $s.ConfigRoot) { $s.InventoryWanted = $true }
+                    }
+                }
+            }
+        }
+    )
+}

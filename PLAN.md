@@ -250,10 +250,48 @@ permissions). No call site requests its own list.
 
 ### Console
 
-Built on NSP.Console (`Read-NSPChoice`, `Read-NSPConfirm`, `Write-NSPConsoleLine`) in place of the
-legacy `PromptWhichOnes_TwoDataColumns`. As built: `Start-NSPConditionalAccess` with a tenant picker
-(recorded registrations), a state header from local files, and resume from the run journals. A
-transcript and the Master Orchestrator's dense saved-answers screen are not built.
+Built on NSP.Console in place of the legacy `PromptWhichOnes_TwoDataColumns`. As built
+(2026-10-01, "more dashboardy" and hand-holding):
+
+- **The main screen** is cleared and redrawn every time. It shows:
+  - the banner;
+  - status tiles: session, inventory age, profile, Security Defaults, MFA setup mode, coverage,
+    plan, runs;
+  - every policy's status in plain words (`Get-NSPConditionalAccessDashboardInsight`: an unsaved
+    deployment plan and the preflight, cached until the inventory, profile, or ownership changes);
+  - the Needs attention list.
+- **Tasks** (`Get-NSPConditionalAccessDashboardTask`) answer "What do you want to do?":
+  - deploy;
+  - turn on;
+  - travel;
+  - trusted locations;
+  - MFA setup;
+  - coverage;
+  - health;
+  - undo/resume.
+
+  Each opens with an explanation, asks its questions, and plans only its own items (the review's
+  `-Focus`). `Invoke-NSPConditionalAccessGuidedDeployment` re-inventories and plans again when an
+  item waited for a prerequisite made in the same task.
+- **Keys:**
+  - N: a new tenant (register, sign in as the tool's app, inventory, profile).
+  - S: switch tenant.
+  - C: connection, with Register first for a tenant without the app.
+  - I: inventory now.
+  - H: how it fits together, plus the policy map from `Get-NSPConditionalAccessDefinitionSummary`.
+  - A: All tools, the category menus with a help line per item.
+- **Proactive inventory.** Read-only, taken when the dashboard opens signed in, after signing in,
+  and whenever a run journal was executed (`RunsMarker`).
+- **The plan review** explains each policy (who, apps, where, requires) and offers approve-all for
+  the listed items.
+- **Country prompts** link the ISO 3166-1 alpha-2 list
+  (`Get-NSPConditionalAccessCountryReference`) and confirm each code's country name.
+- **NSP.Console 0.1.1** gained the pieces folded from the Master Orchestrator's console code: the
+  banner header, yellow menu keys with lettered entries, help lines, sections, rules, colored
+  segments, and clearing. The loader takes the sibling checkout when the installed copy is older
+  (`Import-NSPToolkitModule -MinimumVersion`).
+
+A transcript is not built.
 
 ## Phases
 
@@ -266,7 +304,7 @@ transcript and the Master Orchestrator's dense saved-answers screen are not buil
 | 3 | App-registration bootstrap (`NSP.M365.Graph`, option A); tenant profile (records TenantId + ClientId) + discovery: inventory, interactive profile builder, breakglass preflight, hybrid detection, role-table check against the tenant's role templates; recording + sanitizer (raw recordings stay in `Config/Local/`; only sanitized fixtures are committed) | **Done** apart from the optional naming survey. Registration, sign-in as the tool's app, inventory, profile builder, preflight, and sanitizer all ran against the dev tenant; its sanitized snapshot and profile are the `Tests/Fixtures/DevTenant` fixtures. |
 | 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | **Done.** Identical plans under PowerShell 5.1 and 7. The backend parity check is read-only (see Graph layer). See "Planning rules". |
 | 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | **Done and live-validated** in the dev tenant on 2026-09-25 (see "First live execution"). See "Execution rules". |
-| 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | **Built and offline-tested** (2026-09-25). Two-level menu over the public commands, a header from local state only, and no write path of its own. |
+| 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | **Built and offline-tested** (2026-09-25); reworked 2026-10-01 into a dashboard with guided tasks (see Console). No write path of its own. |
 | 7 | Promotion + monitoring: `PromoteState`, TravelMFA templates and trip retirement, fold in NSP-ConditionalAccessChecks | **Built and offline-tested** (2026-09-25), including undo, synced-group binding, orphan location cleanup, the travel-overlap check, and e-mailed scheduled reports. **Not yet run in a tenant:** see "Live validation" below. |
 | 8 | Retire `Legacy/` (history keeps it), NSP-ConditionalAccessChecks, PoSHRepo `Azure&365/ConditionalAccess/` → `_Attic`, update ClaudeStuff 04/05 | Waits on live validation of Phase 7 in the dev tenant and a first client tenant. |
 
@@ -295,6 +333,9 @@ dev tenant; `docs/Operations.md` has the commands.
 | Inventory of custom authentication strengths and the Temporary Access Pass settings | Live (2026-10-01, dev tenant): readable with the existing scopes |
 | Travel import and adoption of the imported policies (second client tenant) | Offline against its 2026-10-01 inventory; not run |
 | TAP-only strength create/bind, NSP-BASE-REG-02/03 create and promote, Disabled promotion | Strength create and bind live (2026-10-01); REG-03 create, promotion (TAP is disabled in the dev tenant), and Disabled promotion pending |
+| Security Defaults read, `DisableSecurityDefaults` before a promotion, undo | Pending. The dev tenant has it off; needs a tenant (or a test tenant) with it on |
+| Trusted location create, range update, and undo | Pending |
+| Task-based dashboard: proactive inventory, N for a new tenant, guided two-pass deploy | Pending |
 
 ## Draft policy codes (from the legacy set)
 
@@ -565,6 +606,27 @@ drove these changes, and its raw inventory stays in the ignored folder:
 - Switching away from REG-01 leaves it owned and On; the plan shows it `Deselected`, to turn off
   with a `Disabled` promotion once the TAP policy is On.
 
+## Security Defaults and trusted locations (2026-10-01)
+
+- **Security Defaults.** The inventory reads it, and the preflight warns when it's on. Graph
+  refuses to turn a policy On while it is on.
+  - Decided: turning it off is planned **in the promotion plan**, as its first item, and every
+    promotion depends on it. During the report-only weeks it stays on, because it is the tenant's
+    only MFA then.
+  - It uses the existing scopes: read with `Policy.Read.All`, PATCH with
+    `Policy.ReadWrite.ConditionalAccess`.
+  - Undo turns it back on, last, and refuses while any policy is On.
+  - If Graph turns out to refuse report-only creates while it is on, move the item to the
+    deployment plan.
+- **Trusted locations.** IP named locations marked trusted (`AllTrusted`). Planned per location by
+  `New-NSPConditionalAccessTrustedLocationPlan`:
+  - it creates a location, or adds and removes ranges;
+  - it warns on private, broad, or last-trusted changes;
+  - the run checks the location's name, trusted flag, and ranges against what the plan saw;
+  - undo restores the ranges, or deletes a created location.
+
+  They are not part of the tenant profile: the policies use the keyword, not IDs.
+
 ## Open items
 
 - Multi-tenant concurrency (with NSP.M365.IntuneManager), and when to move from per-tenant
@@ -587,3 +649,10 @@ drove these changes, and its raw inventory stays in the ignored folder:
 - NSP-Graph's `app-only-registration` branch holds the app-only work; merge it with this branch.
 - **Temporary Access Pass method management** (enable it, allow multi-use) from the tool: deferred by the user (2026-10-01); needs `Policy.ReadWrite.AuthenticationMethod`.
 - Read-only **survey mode** (Graph PowerShell's app, read scopes, no registration) for looking at client tenants without registering the tool there: offered, not built.
+- **NSP.Console 0.1.1** is on NSP-Console's `dashboard-helpers` branch, not merged or published to
+  the Gallery. Until it is, the dashboard loads the sibling checkout, which must be on that branch.
+  The IPSec Master Orchestrator could adopt `Read-NSPMenu` and `Write-NSPConsoleHeader` in place of
+  its own `Write-Header` and inline yellow keys.
+- **An owned `Deselected` policy is listed; an unowned legacy one is not.** For example, the old
+  "Register Security Information - ONLY trusted locations" stays on after switching to TAP. The
+  plan could name such policies so they can be turned off by hand.

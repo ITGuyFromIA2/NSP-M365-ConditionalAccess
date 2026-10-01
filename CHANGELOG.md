@@ -66,5 +66,26 @@
   travel country locations.
 - Dashboard: a registration repair signs back in as the tool's app; the header no longer counts a
   session through another app as connected.
+- Security Defaults: the inventory reads it and the preflight warns. The promotion plan turns it
+  off as its first item, which every promotion depends on, so it happens moments before
+  enforcement and never during the report-only weeks. Undo turns it back on. No new scope.
+- Trusted locations: `New-NSPConditionalAccessTrustedLocationPlan` creates a trusted IP location or
+  adds and removes the office's public ranges. The run re-checks before writing, and undo is
+  supported.
+- Dashboard reworked for technicians who seldom touch Conditional Access:
+  - **Main screen.** Cleared and redrawn every time, with status tiles, every policy's status in
+    plain words, and a Needs attention list.
+  - **Tasks.** "What do you want to do?" lists tasks, each with an explanation; it plans and
+    reviews only its own items and continues in a second pass once prerequisites exist.
+  - **Keys.** N sets up a new tenant (register, sign in, inventory, profile). C offers Register
+    first where the app is missing. H explains how the pieces fit, with a map of every policy. A
+    opens All tools, with help on every item.
+  - **Inventories.** A fresh read-only one is taken on opening and after every run.
+  - **Prompts.** The plan review explains each policy and can approve all listed items. Country
+    prompts link the ISO code list and confirm country names.
+  - **Fix.** Dashboard runs now pass `ConfigRoot` through.
+- Requires NSP.Console 0.1.1 (menus with lettered keys and help, header, rules, colored segments,
+  screen clearing, folded from the IPSec Master Orchestrator). The loader passes over an older
+  installed copy for the sibling checkout.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

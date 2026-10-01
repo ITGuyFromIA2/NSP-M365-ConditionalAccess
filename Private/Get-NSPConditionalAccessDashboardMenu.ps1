@@ -1,16 +1,20 @@
 function Get-NSPConditionalAccessDashboardMenu {
     <#
     .SYNOPSIS
-        The dashboard's categories and actions. Each action receives the dashboard session
-        (TenantId, ConfigRoot, State) and only calls the module's public commands, so the dashboard
-        adds no write path of its own.
+        The dashboard's All tools menu: every action by category. Each action receives the
+        dashboard session (TenantId, ConfigRoot, State, Cache) and only calls the module's public
+        commands, so the dashboard adds no write path of its own.
     .DESCRIPTION
+        The main screen's tasks (Get-NSPConditionalAccessDashboardTask) cover the usual goals from
+        start to finish; these are the individual steps, for when a tech wants one of them alone.
+        Each item has a Help line shown under it.
+
         Legacy V2 menu intents and where they went:
-          2 Connect to a different tenant       -> Connection > Connect
+          2 Connect to a different tenant       -> S (switch) and C (connection)
           3/4 Search strings, group/breakglass  -> Tenant profile > Build or rebuild the profile
-          5 Add/remove named locations          -> planned (CreateNamedLocation) and Travel
+          5 Add/remove named locations          -> tasks Add travel and Update trusted locations
           6 Inspect current rules (detailed)    -> Discover > Inspect a live policy
-          7 Add rules from the predefined list  -> Deploy > Plan, review, and run
+          7 Add rules from the predefined list  -> task Deploy policies from the templates
           9/10 Export / import                  -> the saved inventory and tenant profile files
     #>
     [CmdletBinding()]
@@ -19,150 +23,172 @@ function Get-NSPConditionalAccessDashboardMenu {
     [ordered]@{
         '1' = @{
             Title = 'Discover'
+            Help = 'Read-only: inventory, preflight, and looking at live policies.'
             Items = @(
-                @{ Id = 'Inventory'; Label = 'Take an inventory (read-only snapshot, saved)'; Action = {
+                @{ Id = 'Inventory'; Label = 'Take an inventory'; Help = 'A read-only snapshot of the tenant, saved locally. The dashboard also takes one on its own after changes.'; Action = {
                         param($s)
-                        $inventory = Get-NSPConditionalAccessInventory -Save -ConfigRoot $s.ConfigRoot
-                        Write-NSPConsoleLine "Saved $($inventory.SavedPath): $(@($inventory.Policies).Count) policies, $(@($inventory.NamedLocations).Count) named locations." -Role Success
+                        if (-not (Invoke-NSPConditionalAccessDashboardInventory -Session $s)) { return }
+                        $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
                         $mismatch = @($inventory.RoleTableCheck | Where-Object Status -ne 'Match')
                         if ($mismatch.Count) { $mismatch | Format-Table -Wrap | Out-Host }
                     }
                 }
-                @{ Id = 'Preflight'; Label = 'Preflight: lockout and breakglass checks'; Action = {
+                @{ Id = 'Preflight'; Label = 'Preflight: lockout and breakglass checks'; Help = 'The raw findings table. The Check tenant health task explains each one.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
                         Test-NSPConditionalAccessTenant -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath | Format-Table Severity, Rule, Subject, Message -Wrap | Out-Host
                     }
                 }
-                @{ Id = 'InspectPolicy'; Label = 'Inspect a live policy in detail'; Action = {
+                @{ Id = 'PolicyMap'; Label = 'Policy map: every template in plain words'; Help = 'Who, which apps, where, what it requires, and its status here.'; Action = {
+                        param($s)
+                        Show-NSPConditionalAccessGuide -Session $s -Page Map
+                    }
+                }
+                @{ Id = 'InspectPolicy'; Label = 'Inspect a live policy in detail'; Help = 'Any policy in the tenant, field by field, from the latest inventory.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -Inventory
                         $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
                         $choices = @($inventory.Policies | Sort-Object displayName | ForEach-Object { [pscustomobject]@{ Label = "$($_.displayName) [$($_.state)]"; Value = $_ } })
-                        if (-not $choices.Count) { Write-NSPConsoleLine 'The inventory has no policies.' -Role Muted; return }
-                        $policy = Read-NSPChoice -Prompt 'Policy' -Choices $choices
+                        if (-not $choices.Count) { Write-NSPConsoleLine '  The inventory has no policies.' -Role Muted; return }
+                        $policy = Read-NSPMenu -Prompt 'Policy' -CancelLabel 'Back' -Choices $choices
                         if ($null -eq $policy) { return }
                         $canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $policy
-                        Write-NSPConsoleLine "$($policy.displayName)  [$($policy.state)]  $($policy.id)" -Role Heading
-                        foreach ($key in $canonical.Keys) { Write-NSPConsoleLine ("  {0,-40} {1}" -f $key, (@($canonical[$key]) -join ', ')) }
+                        Write-NSPConsoleLine "  $($policy.displayName)  [$($policy.state)]  $($policy.id)" -Role Heading
+                        foreach ($key in $canonical.Keys) { Write-NSPConsoleSegment -Segment @(@(('    {0,-40}' -f $key), 'Muted'), (@($canonical[$key]) -join ', ')) }
                     }
                 }
-                @{ Id = 'BackendParity'; Label = 'Check that REST and the Graph cmdlets see the same policies'; Action = {
+                @{ Id = 'BackendParity'; Label = 'Check that REST and the Graph cmdlets see the same policies'; Help = 'A diagnostic for the tool itself.'; Action = {
                         param($s)
                         $rows = @(Test-NSPConditionalAccessBackendParity -ConfigRoot $s.ConfigRoot | Where-Object { -not $_.Match })
-                        if ($rows.Count) { $rows | Format-Table -Wrap | Out-Host } else { Write-NSPConsoleLine 'Both backends agree on every policy.' -Role Success }
+                        if ($rows.Count) { $rows | Format-Table -Wrap | Out-Host } else { Write-NSPConsoleLine '  Both backends agree on every policy.' -Role Success }
                     }
                 }
             )
         }
         '2' = @{
             Title = 'Tenant profile'
+            Help = 'How the templates are filled in for this client: accounts, groups, country, options.'
             Items = @(
-                @{ Id = 'BuildProfile'; Label = 'Build or rebuild the profile (breakglass, service accounts, groups, countries)'; Action = {
+                @{ Id = 'BuildProfile'; Label = 'Build or rebuild the profile'; Help = 'Asks for breakglass and service accounts, the groups, and the country locations. Travel and settings are kept.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -Inventory
                         $force = $false
                         if ($s.State.ProfilePath) {
-                            if (-not (Read-NSPConfirm -Prompt 'A profile exists. Replace it with a new one built from the latest inventory?')) { return }
+                            if (-not (Read-NSPConfirm -Prompt 'A profile exists. Replace it with a new one built from the latest inventory? (travel, options, and coverage settings are kept)')) { return }
                             $force = $true
                         }
                         $built = New-NSPConditionalAccessTenantProfile -Inventory $s.State.Inventory.FullName -Interactive -Force:$force -ConfigRoot $s.ConfigRoot
-                        Write-NSPConsoleLine "Saved $($built.Path)." -Role Success
+                        Write-NSPConsoleLine "  Saved $($built.Path)." -Role Success
                     }
                 }
-                @{ Id = 'ShowProfile'; Label = 'Show the profile bindings'; Action = {
+                @{ Id = 'ShowProfile'; Label = 'Show the profile bindings'; Help = 'What each placeholder in the templates means in this tenant.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $p = $s.State.Profile
-                        Write-NSPConsoleLine "Breakglass: $(@($p.BreakGlass.Labels) -join ', ')"
-                        Write-NSPConsoleLine "Service accounts: $(@($p.ServiceAccounts.Labels) -join ', ')"
+                        $purposes = @{}
+                        foreach ($slot in Get-NSPConditionalAccessGroupSlot) { $purposes[$slot.Slot] = $slot.Purpose }
+                        Write-NSPConsoleSegment -Segment @(@('  Breakglass        ', 'Muted'), (@($p.BreakGlass.Labels) -join ', '))
+                        Write-NSPConsoleSegment -Segment @(@('  Service accounts  ', 'Muted'), (@($p.ServiceAccounts.Labels) -join ', '))
                         foreach ($slot in $p.Groups.PSObject.Properties) {
-                            Write-NSPConsoleLine ("  {0,-22} {1}" -f $slot.Name, $(if ($slot.Value.Missing) { "missing (planned: $($slot.Value.DefaultName))" } else { @($slot.Value.Labels) -join ', ' }))
+                            $value = if ($slot.Value.Missing) { @("missing (planned: $($slot.Value.DefaultName))", 'Warning') } else { @((@($slot.Value.Labels) -join ', '), 'Strong') }
+                            Write-NSPConsoleSegment -Segment @(@(('  {0,-18}' -f $slot.Name), 'Key'), $value)
+                            if ($purposes.ContainsKey($slot.Name)) { Write-NSPConsoleLine "                    $($purposes[$slot.Name])" -Role Muted }
                         }
-                        Write-NSPConsoleLine "Home country: $($p.HomeCountry); hybrid: $($p.Hybrid)"
+                        Write-NSPConsoleSegment -Segment @(@('  Home country      ', 'Muted'), [string]$p.HomeCountry, @("   hybrid: $($p.Hybrid)", 'Muted'))
                         $registration = if ($p.PSObject.Properties['Options'] -and $p.Options.Registration) { $p.Options.Registration } else { 'TrustedLocations (default)' }
-                        Write-NSPConsoleLine "Registration protection: $registration"
+                        Write-NSPConsoleSegment -Segment @(@('  MFA setup         ', 'Muted'), $registration)
                     }
                 }
-                @{ Id = 'Registration'; Label = 'Choose how security-info registration is protected (trusted locations or TAP)'; Action = {
+                @{ Id = 'Registration'; Label = 'Choose how MFA setup is protected'; Help = 'The same choice as the Protect MFA setup task, without planning.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
-                        $mode = Read-NSPChoice -Prompt 'Registration' -Choices @(
-                            [pscustomobject]@{ Label = 'TrustedLocations: MFA to register outside trusted locations (NSP-BASE-REG-01)'; Value = 'TrustedLocations' }
-                            [pscustomobject]@{ Label = 'TapOutsideTrusted: a Temporary Access Pass to register outside trusted locations (NSP-BASE-REG-02)'; Value = 'TapOutsideTrusted' }
-                            [pscustomobject]@{ Label = 'TapEverywhere: a Temporary Access Pass to register anywhere, no static office IP (NSP-BASE-REG-03)'; Value = 'TapEverywhere' }
+                        $mode = Read-NSPMenu -Prompt 'Registration' -CancelLabel 'Back' -Choices @(
+                            [pscustomobject]@{ Label = 'TrustedLocations'; Value = 'TrustedLocations'; Help = 'MFA to register outside trusted locations (NSP-BASE-REG-01).' }
+                            [pscustomobject]@{ Label = 'TapOutsideTrusted'; Value = 'TapOutsideTrusted'; Help = 'A Temporary Access Pass to register outside trusted locations (NSP-BASE-REG-02).' }
+                            [pscustomobject]@{ Label = 'TapEverywhere'; Value = 'TapEverywhere'; Help = 'A Temporary Access Pass to register anywhere; no static office IP (NSP-BASE-REG-03).' }
                         )
                         if (-not $mode) { return }
                         Set-NSPConditionalAccessTenantOption -TenantProfile $s.State.ProfilePath -Registration $mode -Confirm:$false | Out-Null
-                        Write-NSPConsoleLine "Registration = $mode. Next: Discover > Preflight (checks the Temporary Access Pass method), then Deploy policies > Plan." -Role Success
+                        Write-NSPConsoleLine "  Registration = $mode. Next: Deploy policies plans the matching policy." -Role Success
                     }
                 }
             )
         }
         '3' = @{
-            Title = 'Deploy policies'
+            Title = 'Deploy'
+            Help = 'The full deployment plan: every policy, prerequisite, and cleanup item at once.'
             Items = @(
-                @{ Id = 'Plan'; Label = 'Plan, review, and run (create, adopt, update)'; Action = {
+                @{ Id = 'Plan'; Label = 'Plan, review, and run everything'; Help = 'All items in one plan, including cleanup of duplicate locations.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
                         $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -Save -ConfigRoot $s.ConfigRoot
-                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path) -and (Read-NSPConfirm -Prompt 'Run the approved items now?')) {
-                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path
+                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Run the approved items now?')) {
+                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -ConfigRoot $s.ConfigRoot | Out-Null
                         }
                     }
                 }
-                @{ Id = 'Runs'; Label = 'Show run journals, and resume one'; Action = {
+                @{ Id = 'Runs'; Label = 'Show run journals, and resume one'; Help = 'The last 15 runs and their status.'; Action = {
                         param($s)
-                        if (-not @($s.State.Runs).Count) { Write-NSPConsoleLine 'No runs yet.' -Role Muted; return }
+                        if (-not @($s.State.Runs).Count) { Write-NSPConsoleLine '  No runs yet.' -Role Muted; return }
                         $s.State.Runs | Select-Object -First 15 | Format-Table RunId, Status, Items, Updated | Out-Host
-                        $open = @($s.State.RunsNeedingAttention | Where-Object Status -in 'Failed', 'Paused', 'InProgress')
+                        $open = @($s.State.RunsNeedingAttention | Where-Object Status -in 'Failed', 'Paused', 'InProgress', 'Pending')
                         if (-not $open.Count) { return }
-                        $run = Read-NSPChoice -Prompt 'Resume a run' -Choices @($open | ForEach-Object { [pscustomobject]@{ Label = "$($_.RunId) ($($_.Status))"; Value = $_.Path } })
-                        if ($run) { Invoke-NSPConditionalAccessDashboardRun -RunPath $run }
+                        $run = Read-NSPMenu -Prompt 'Resume a run' -CancelLabel 'Back' -Choices @($open | ForEach-Object { [pscustomobject]@{ Label = "$($_.RunId) ($($_.Status))"; Value = $_.Path } })
+                        if ($run) { Invoke-NSPConditionalAccessDashboardRun -RunPath $run -ConfigRoot $s.ConfigRoot | Out-Null }
                     }
                 }
-                @{ Id = 'Undo'; Label = 'Undo a run (reviewed like any plan)'; Color = 'Yellow'; Action = {
+                @{ Id = 'Undo'; Label = 'Undo a run'; Help = 'Reverses a run item by item, reviewed like any plan.'; Action = {
                         param($s)
-                        if (-not @($s.State.Runs).Count) { Write-NSPConsoleLine 'No runs yet.' -Role Muted; return }
-                        $run = Read-NSPChoice -Prompt 'Run to undo' -Choices @($s.State.Runs | Select-Object -First 15 | ForEach-Object { [pscustomobject]@{ Label = "$($_.RunId) ($($_.Status), $($_.Items) item(s))"; Value = $_.Path } })
+                        if (-not @($s.State.Runs).Count) { Write-NSPConsoleLine '  No runs yet.' -Role Muted; return }
+                        $run = Read-NSPMenu -Prompt 'Run to undo' -CancelLabel 'Back' -Choices @($s.State.Runs | Select-Object -First 15 | ForEach-Object { [pscustomobject]@{ Label = "$($_.RunId) ($($_.Status), $($_.Items) item(s))"; Value = $_.Path } })
                         if (-not $run) { return }
                         $plan = New-NSPConditionalAccessUndoPlan -Run $run -Save -ConfigRoot $s.ConfigRoot
-                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path) -and (Read-NSPConfirm -Prompt 'Run the approved undo items now?')) {
-                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path
+                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Undo' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Run the approved undo items now?')) {
+                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -ConfigRoot $s.ConfigRoot | Out-Null
                         }
                     }
                 }
             )
         }
         '4' = @{
-            Title = 'Enforce (report-only to On)'
+            Title = 'Enforce'
+            Help = 'State changes only: report-only to On, back again, or off.'
             Items = @(
-                @{ Id = 'Impact'; Label = 'Read report-only sign-in results (needs Entra ID P1)'; Action = {
+                @{ Id = 'Impact'; Label = 'Read report-only sign-in results'; Help = 'Who each report-only policy would have blocked or prompted. Needs Entra ID P1.'; Action = {
                         param($s)
                         $days = [int](Read-NSPConditionalAccessText -Prompt 'Days of sign-ins to read' -Default '7')
                         $impact = Get-NSPConditionalAccessReportOnlyImpact -Days $days -Save -ConfigRoot $s.ConfigRoot
-                        if (-not $impact.Available) { Write-NSPConsoleLine $impact.Reason -Role Warning; return }
+                        if (-not $impact.Available) { Write-NSPConsoleLine "  $($impact.Reason)" -Role Warning; return }
                         $impact.Policies | Format-Table DisplayName, WouldBlock, WouldInterrupt, Satisfied, UsersAffected -Wrap | Out-Host
-                        if ($impact.Truncated) { Write-NSPConsoleLine "Stopped after $($impact.SignInsRead) sign-ins; counts are partial." -Role Warning }
+                        if ($impact.Truncated) { Write-NSPConsoleLine "  Stopped after $($impact.SignInsRead) sign-ins; counts are partial." -Role Warning }
                     }
                 }
-                @{ Id = 'Promote'; Label = 'Plan and run promotions to On'; Color = 'Yellow'; Action = {
+                @{ Id = 'Promote'; Label = 'Plan and run promotions to On'; Help = 'The same as the Turn policies on task, without reading sign-ins first.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
                         $promoteArgs = @{ Inventory = $s.State.Inventory.FullName; TenantProfile = $s.State.ProfilePath; Save = $true; ConfigRoot = $s.ConfigRoot }
-                        if ($s.State.Impact) { $promoteArgs.Impact = $s.State.Impact.FullName } else { Write-NSPConsoleLine 'No sign-in results saved; the plan will warn. See Read report-only sign-in results.' -Role Warning }
+                        if ($s.State.Impact) { $promoteArgs.Impact = $s.State.Impact.FullName } else { Write-NSPConsoleLine '  No sign-in results saved; the plan will warn. See Read report-only sign-in results.' -Role Warning }
                         $plan = New-NSPConditionalAccessPromotionPlan @promoteArgs
-                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path) -and (Read-NSPConfirm -Prompt 'Run the approved promotions now?')) {
-                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path
+                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Turn policies on' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Run the approved promotions now?')) {
+                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -ConfigRoot $s.ConfigRoot | Out-Null
                         }
                     }
                 }
-                @{ Id = 'Rollback'; Label = 'Plan and run a rollback from On to report-only'; Action = {
+                @{ Id = 'Rollback'; Label = 'Roll back from On to report-only'; Help = 'Stops enforcing without deleting anything. No gates.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
                         $plan = New-NSPConditionalAccessPromotionPlan -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -TargetState ReportOnly -Save -ConfigRoot $s.ConfigRoot
-                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path) -and (Read-NSPConfirm -Prompt 'Run the approved rollbacks now?')) {
-                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path
+                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Roll back to report-only' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Run the approved rollbacks now?')) {
+                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -ConfigRoot $s.ConfigRoot | Out-Null
+                        }
+                    }
+                }
+                @{ Id = 'TurnOff'; Label = 'Turn off a replaced policy'; Help = 'For a policy another option replaced (shown as "Replaced"), once its replacement is On.'; Action = {
+                        param($s)
+                        Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
+                        $plan = New-NSPConditionalAccessPromotionPlan -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -TargetState Disabled -Save -ConfigRoot $s.ConfigRoot
+                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Turn policies off' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Turn the approved policies off now?')) {
+                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -ConfigRoot $s.ConfigRoot | Out-Null
                         }
                     }
                 }
@@ -170,91 +196,67 @@ function Get-NSPConditionalAccessDashboardMenu {
         }
         '5' = @{
             Title = 'Travel'
+            Help = 'Travel entries one step at a time. The Add travel task does all of it.'
             Items = @(
-                @{ Id = 'ListTravel'; Label = 'List travel entries'; Action = {
+                @{ Id = 'ListTravel'; Label = 'List travel entries'; Help = 'Countries and trips, with their groups and status.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $entries = @(Get-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath)
-                        if ($entries.Count) { $entries | Format-Table -Wrap | Out-Host } else { Write-NSPConsoleLine 'No travel entries.' -Role Muted }
+                        if ($entries.Count) { $entries | Format-Table -Wrap | Out-Host } else { Write-NSPConsoleLine '  No travel entries.' -Role Muted }
                     }
                 }
-                @{ Id = 'TravelOverlap'; Label = 'Check for travelers in more than one travel group'; Action = {
+                @{ Id = 'TravelOverlap'; Label = 'Check for travelers in more than one travel group'; Help = 'Someone in two groups gets the looser of the two.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $rows = @(Test-NSPConditionalAccessTravelOverlap -TenantProfile $s.State.ProfilePath -ConfigRoot $s.ConfigRoot)
-                        if ($rows.Count) { $rows | Format-Table UserPrincipalName, Entries, Message -Wrap | Out-Host } else { Write-NSPConsoleLine 'No traveler is in more than one travel group.' -Role Success }
+                        if ($rows.Count) { $rows | Format-Table UserPrincipalName, Entries, Message -Wrap | Out-Host } else { Write-NSPConsoleLine '  No traveler is in more than one travel group.' -Role Success }
                     }
                 }
-                @{ Id = 'ImportTravel'; Label = 'Import existing per-country travel policies'; Action = {
+                @{ Id = 'ImportTravel'; Label = 'Import existing per-country travel policies'; Help = 'Records them so the plan adopts them instead of creating new ones.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
                         # A -WhatIf pass shows what would be recorded; nothing is saved until confirmed.
                         $wanted = @(Import-NSPConditionalAccessTravel -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -WhatIf)
-                        if (-not $wanted.Count) { Write-NSPConsoleLine 'No travel policies found to import.' -Role Muted; return }
+                        if (-not $wanted.Count) { Write-NSPConsoleLine '  No travel policies found to import.' -Role Muted; return }
                         $wanted | Format-Table Result, Policy, Key, Group, Notes -Wrap | Out-Host
                         if (@($wanted | Where-Object Result -eq 'Imported').Count -and (Read-NSPConfirm -Prompt 'Record the imported entries in the tenant profile?')) {
                             Import-NSPConditionalAccessTravel -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -Confirm:$false | Out-Null
-                            Write-NSPConsoleLine 'Recorded. Next: Deploy policies > Plan, review, and run (the imported policies show as AdoptOrReview).' -Role Success
+                            Write-NSPConsoleLine '  Recorded. Next: Add travel or Deploy plans adopting them.' -Role Success
                         }
                     }
                 }
-                @{ Id = 'AddCountry'; Label = 'Allow a country (standing travel group)'; Action = {
+                @{ Id = 'AddCountry'; Label = 'Allow a country (record only)'; Help = 'Records a standing country entry; plan it with Deploy.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
-                        $iso = Read-NSPConditionalAccessText -Prompt 'Two-letter country code'
-                        if ($iso) { Add-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -Country $iso -Confirm:$false | Format-Table Key, PolicyId, DefaultName | Out-Host }
-                        Write-NSPConsoleLine 'Next: Deploy policies > Plan, review, and run.' -Role Muted
+                        $iso = @(Read-NSPConditionalAccessCountry -Prompt 'Country code')
+                        if ($iso.Count) { Add-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -Country $iso[0] -Confirm:$false | Format-Table Key, PolicyId, DefaultName | Out-Host }
                     }
                 }
-                @{ Id = 'AddTrip'; Label = 'Add a trip (every stop, with an end date)'; Action = {
-                        param($s)
-                        Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
-                        $name = Read-NSPConditionalAccessText -Prompt 'Trip name'
-                        $countries = @((Read-NSPConditionalAccessText -Prompt 'Country codes, comma separated (include layovers)') -split '[,\s]+' | Where-Object { $_ })
-                        $end = [datetime](Read-NSPConditionalAccessText -Prompt 'End date (yyyy-MM-dd)')
-                        Add-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -TripName $name -Country $countries -EndDate $end -Confirm:$false | Format-Table Key, PolicyId, DefaultName, EndDate | Out-Host
-                        Write-NSPConsoleLine 'Next: Deploy policies > Plan, review, and run.' -Role Muted
-                    }
-                }
-                @{ Id = 'RetireTravel'; Label = 'Retire a travel entry early'; Action = {
+                @{ Id = 'RetireTravel'; Label = 'Retire a travel entry early (record only)'; Help = 'Marks it for retirement; plan it twice with Deploy.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $entries = @(Get-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath | Where-Object Status -eq 'Active')
-                        if (-not $entries.Count) { Write-NSPConsoleLine 'No active travel entries.' -Role Muted; return }
-                        $key = Read-NSPChoice -Prompt 'Entry to retire' -Choices @($entries | ForEach-Object { [pscustomobject]@{ Label = "$($_.Key) $($_.Name) ($($_.Countries))"; Value = $_.Key } })
+                        if (-not $entries.Count) { Write-NSPConsoleLine '  No active travel entries.' -Role Muted; return }
+                        $key = Read-NSPMenu -Prompt 'Entry to retire' -CancelLabel 'Back' -Choices @($entries | ForEach-Object { [pscustomobject]@{ Label = "$($_.Key) $($_.Name) ($($_.Countries))"; Value = $_.Key } })
                         if ($key) { Remove-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -Key $key -Confirm:$false | Out-Null }
-                        Write-NSPConsoleLine 'Retirement requested. Plan and run twice: GEO-01 first, then the deletion.' -Role Muted
+                        Write-NSPConsoleLine '  Retirement requested. Plan and run twice: GEO-01 first, then the deletion.' -Role Muted
                     }
                 }
             )
         }
         '6' = @{
             Title = 'Coverage (MFACatchAll)'
+            Help = 'Scheduled coverage: the unattended job that adds uncovered users, with rails.'
             Items = @(
-                @{ Id = 'Coverage'; Label = 'Find uncovered users, review, and add them'; Action = {
-                        param($s)
-                        Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
-                        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $s.State.ProfilePath -Save -ConfigRoot $s.ConfigRoot
-                        foreach ($side in 'Cloud', 'ActiveDirectory') {
-                            $result = $coverage.$side
-                            if ($result) { Write-NSPConsoleLine "$($side): $($result.UsersEvaluated) evaluated, $(@($result.Uncovered).Count) uncovered$(if (-not $result.Evaluated) { " - NOT EVALUATED: $(@($result.Errors) -join ' ')" })" }
-                        }
-                        $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Save -ConfigRoot $s.ConfigRoot
-                        foreach ($reason in @($plan.Held)) { Write-NSPConsoleLine "Held: $reason" -Role Warning }
-                        if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path) -and (Read-NSPConfirm -Prompt 'Add the approved users now? This restricts their access.')) {
-                            Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -TenantProfile $s.State.ProfilePath
-                        }
-                    }
-                }
-                @{ Id = 'ScheduledStatus'; Label = 'Scheduled coverage: status and last run'; Action = {
+                @{ Id = 'ScheduledStatus'; Label = 'Scheduled coverage: status and last run'; Help = 'Its settings, and what the last job did.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         (Get-NSPConditionalAccessCoverageSetting -TenantProfile $s.State.Profile) | Format-List | Out-Host
                         $job = $s.State.LastCoverageJob
-                        if ($job) { Write-NSPConsoleLine "Last run $($job.FinishedAtUtc): $($job.Status). $(@($job.Messages) -join ' ') $(@($job.Warnings) -join ' ')" }
+                        if ($job) { Write-NSPConsoleLine "  Last run $($job.FinishedAtUtc): $($job.Status). $(@($job.Messages) -join ' ') $(@($job.Warnings) -join ' ')" }
                     }
                 }
-                @{ Id = 'InstallScheduled'; Label = 'Set up scheduled coverage (app, certificate, task)'; Color = 'Yellow'; Action = {
+                @{ Id = 'InstallScheduled'; Label = 'Set up scheduled coverage'; Help = 'Its own app and certificate, then a scheduled task. Each step is planned first.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $app = Register-NSPConditionalAccessCoverageApp -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
@@ -269,16 +271,16 @@ function Get-NSPConditionalAccessDashboardMenu {
                         }
                     }
                 }
-                @{ Id = 'MailSetup'; Label = 'E-mail scheduled reports (scoped Exchange setup, then recipients)'; Action = {
+                @{ Id = 'MailSetup'; Label = 'E-mail scheduled reports'; Help = 'A scoped Exchange setup (one mailbox only), then the recipients.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $from = Read-NSPConditionalAccessText -Prompt 'Sender mailbox (blank to turn e-mail off)'
-                        if (-not $from) { Set-NSPConditionalAccessCoverageSetting -TenantProfile $s.State.ProfilePath -MailFrom '' -Confirm:$false | Out-Null; Write-NSPConsoleLine 'Report e-mail is off.' -Role Muted; return }
+                        if (-not $from) { Set-NSPConditionalAccessCoverageSetting -TenantProfile $s.State.ProfilePath -MailFrom '' -Confirm:$false | Out-Null; Write-NSPConsoleLine '  Report e-mail is off.' -Role Muted; return }
                         $setup = Get-NSPConditionalAccessCoverageMailSetup -TenantProfile $s.State.Profile -From $from -ConfigRoot $s.ConfigRoot
-                        Write-NSPConsoleLine 'An Exchange administrator runs these once (the app can then send only as this mailbox):' -Role Heading
-                        foreach ($command in $setup.Commands) { Write-NSPConsoleLine "  $command" }
+                        Write-NSPConsoleLine '  An Exchange administrator runs these once (the app can then send only as this mailbox):' -Role Heading
+                        foreach ($command in $setup.Commands) { Write-NSPConsoleLine "    $command" }
                         $to = @((Read-NSPConditionalAccessText -Prompt 'Recipients, comma separated') -split '[,;\s]+' | Where-Object { $_ })
-                        $when = Read-NSPChoice -Prompt 'Send when' -Choices @(
+                        $when = Read-NSPMenu -Prompt 'Send when' -CancelLabel 'Back' -Choices @(
                             [pscustomobject]@{ Label = 'Problems only (held, failed, operator action, warnings)'; Value = 'Problems' }
                             [pscustomobject]@{ Label = 'Problems and any users added'; Value = 'Changes' }
                             [pscustomobject]@{ Label = 'Every run'; Value = 'Always' }
@@ -286,7 +288,7 @@ function Get-NSPConditionalAccessDashboardMenu {
                         if ($to.Count -and $when) { Set-NSPConditionalAccessCoverageSetting -TenantProfile $s.State.ProfilePath -MailFrom $from -MailTo $to -MailWhen $when -Confirm:$false | Out-Null }
                     }
                 }
-                @{ Id = 'ToggleScheduled'; Label = 'Switch scheduled coverage on or off'; Action = {
+                @{ Id = 'ToggleScheduled'; Label = 'Switch scheduled coverage on or off'; Help = 'The task stays installed; the job checks this switch.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $enabled = [bool](Get-NSPConditionalAccessCoverageSetting -TenantProfile $s.State.Profile).Scheduled.Enabled

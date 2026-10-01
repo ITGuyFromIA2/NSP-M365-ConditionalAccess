@@ -40,7 +40,11 @@ runbook. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model
 - `$x = if (...) { @(...) }` unrolls: a one-item list becomes a scalar and `@()` becomes `$null`.
   Assign lists directly. Bodies sent to Graph are checked for this in `Tests/Run.Tests.ps1`.
 - Inside `switch`, `$_` is the switch value; capture the pipeline item first.
-- Variable names are case-insensitive (`$home` is `$HOME`, `$definition` is `$Definition`).
+- Variable names are case-insensitive (`$home` is `$HOME`, `$definition` is `$Definition`). A local
+  that shares a typed parameter's name keeps the type: `$tenantProfile = <object>` beside
+  `[string]$TenantProfile` stores a string.
+- Each line inside `@( ... )` is unrolled: a row written `@('a', 'b')` on its own line becomes two
+  items. Write table rows as `,@('a', 'b')`.
 - Scriptblocks stored and run later (dashboard actions) see module functions, not nested helpers.
 - In a `SupportsShouldProcess` function, `ForEach-Object <MemberName>` honors `-WhatIf` and returns
   nothing. Use `ForEach-Object { $_.Name }` there.

@@ -10,9 +10,19 @@ report-only to On, TravelMFA (per-country and per-trip exceptions, and importing
 per-country policies), TAP-only security-info registration, MFACatchAll coverage (interactive or
 scheduled, cloud and AD), and undo.
 
-**Status.** Discovery, planning, and policy create/adopt ran against the dev tenant. Promotion,
-travel, coverage, undo, cleanup, and the dashboard pass offline tests but have not run in a tenant
-yet. [PLAN.md](PLAN.md) "Live validation" tracks each one. Don't use it in a client tenant until
+**Status.** Ran against the dev tenant (2026-10-01):
+- discovery, planning, policy create and adopt;
+- promotion with report-only impact, and undo;
+- `_azure` group creation and duplicate-location cleanup;
+- the TAP-only strength.
+
+Pass offline tests but not yet run in a tenant:
+- travel and coverage;
+- on-premises group binding;
+- Security Defaults and trusted locations;
+- the task-based dashboard.
+
+[PLAN.md](PLAN.md) "Live validation" tracks each one. Don't use it in a client tenant until
 those pass in the dev tenant. The legacy wizard under [`Legacy/`](Legacy/README.md) stays until Phase 8.
 
 ## Safety model
@@ -36,7 +46,8 @@ those pass in the dev tenant. The legacy wizard under [`Legacy/`](Legacy/README.
   available). The scheduled task needs it installed for all users.
 - Sibling modules, installed or checked out next to this repository: `NSP.M365.Graph`
   (`NSP-PoSHToolkits\NSP-Graph`) and, for the dashboard and interactive profile builder,
-  `NSP.Console` (`NSP-PoSHToolkits\NSP-Console`).
+  `NSP.Console` 0.1.1 or later (`NSP-PoSHToolkits\NSP-Console`; an older installed copy is
+  passed over for the checkout).
 - Roles:
   - Global Administrator for the one-time app registrations;
   - Conditional Access Administrator or Security Administrator for policy work;
@@ -50,11 +61,31 @@ those pass in the dev tenant. The legacy wizard under [`Legacy/`](Legacy/README.
 .\Start-NSPConditionalAccess.ps1
 ```
 
-The dashboard has menus for Discover, Tenant profile, Deploy policies, Enforce, Travel, and
-Coverage, plus Connection for signing in and app registration (a registration repair signs
-you back in as the tool's app). For each task step by step, with the
-commands, see **[docs/Operations.md](docs/Operations.md)**. Before the first write in any tenant,
-see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
+The main screen is a dashboard: the session, the inventory's age, Security Defaults, each
+policy's status, and what needs attention. Under it, **What do you want to do?** lists tasks:
+- deploy policies from the templates;
+- turn policies on;
+- add travel;
+- update trusted locations;
+- protect MFA setup;
+- find users without MFA coverage;
+- check tenant health;
+- undo or resume a run.
+
+Each task explains itself, then goes from the questions through the plan, the review and the
+run. A policy that has to wait for a group is planned once the group exists.
+
+Keys:
+- **N**: set up a new tenant.
+- **S**: switch tenant.
+- **C**: connection.
+- **I**: take an inventory now.
+- **H**: how the pieces fit together, with a map of every policy in plain words.
+- **A**: all tools, every single step by category.
+
+The dashboard takes a fresh read-only inventory when it opens signed in, and after every run.
+For each task with the commands, see **[docs/Operations.md](docs/Operations.md)**. Before the
+first write in any tenant, see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 
 ## Commands
 
@@ -75,8 +106,9 @@ see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 | | `Get-NSPConditionalAccessPlanSummary`, `Set-NSPConditionalAccessPlanDecision` | Review; approve or skip items. |
 | | `New-NSPConditionalAccessDeploymentRun`, `Invoke-NSPConditionalAccessDeploymentRun`, `Get-NSPConditionalAccessRunSummary` | Journal, preview, execute (resumable). |
 | | `New-NSPConditionalAccessUndoPlan` | Reverse a run as a reviewed plan. |
+| | `New-NSPConditionalAccessTrustedLocationPlan` | The office's public IP ranges: create a trusted location, or add and remove ranges. |
 | Enforce | `Get-NSPConditionalAccessReportOnlyImpact` | What report-only policies would have done, from sign-in logs. |
-| | `New-NSPConditionalAccessPromotionPlan` | Gated report-only → On, back to report-only, or `-TargetState Disabled`. |
+| | `New-NSPConditionalAccessPromotionPlan` | Gated report-only → On (turning Security Defaults off first when it is on), back to report-only, or `-TargetState Disabled`. |
 | Travel | `Add-`, `Get-`, `Remove-NSPConditionalAccessTravel` | Country and trip entries in the profile. |
 | | `Import-NSPConditionalAccessTravel` | Turn a tenant's existing per-country travel policies into entries the plan adopts. |
 | | `Test-NSPConditionalAccessTravelOverlap` | Travelers in more than one travel group. |

@@ -1,5 +1,6 @@
-# The dashboard: menu wiring, scripted navigation (prompts answered from a queue), the header,
-# and the plan review loop. Uses a config root seeded from the dev-tenant fixtures.
+# The dashboard: the main screen, tasks, keys (N, S, C, I, H, A), the proactive inventory, the plan
+# review, and a guided two-pass deployment. Prompts are answered from a queue; output is captured
+# as text. Uses a config root seeded from the dev-tenant fixtures.
 
 BeforeAll {
     $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -12,76 +13,156 @@ BeforeAll {
     if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) { function global:Get-MgContext { } }
 
     function Initialize-ConfigRoot {
-        param([switch]$NoInventory)
+        param([switch]$NoInventory, [switch]$NoTenant)
         $root = Join-Path $TestDrive ([guid]::NewGuid())
-        $registration = Join-Path $root "Config\Local\AppRegistrations\$($script:tenantId).json"
-        New-Item -ItemType Directory -Path (Split-Path -Parent $registration) -Force | Out-Null
-        @{ TenantId = $script:tenantId; TenantDomain = $script:inventory.TenantDomain; ClientId = 'client-1' } | ConvertTo-Json | Set-Content $registration
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
         $profilePath = Join-Path $root "Config\Local\TenantProfiles\$($script:tenantId).json"
-        New-Item -ItemType Directory -Path (Split-Path -Parent $profilePath) -Force | Out-Null
-        Copy-Item (Join-Path $script:fixtures 'TenantProfile.json') $profilePath
-        if (-not $NoInventory) {
-            $inventoryPath = Join-Path $root ".nsp-conditionalaccess\inventory\$($script:tenantId)\20260925-000000.json"
-            New-Item -ItemType Directory -Path (Split-Path -Parent $inventoryPath) -Force | Out-Null
-            Copy-Item (Join-Path $script:fixtures 'Inventory.json') $inventoryPath
+        if (-not $NoTenant) {
+            $registration = Join-Path $root "Config\Local\AppRegistrations\$($script:tenantId).json"
+            New-Item -ItemType Directory -Path (Split-Path -Parent $registration) -Force | Out-Null
+            @{ TenantId = $script:tenantId; TenantDomain = $script:inventory.TenantDomain; ClientId = 'client-1' } | ConvertTo-Json | Set-Content $registration
+            New-Item -ItemType Directory -Path (Split-Path -Parent $profilePath) -Force | Out-Null
+            Copy-Item (Join-Path $script:fixtures 'TenantProfile.json') $profilePath
+            if (-not $NoInventory) { Add-Inventory $root '20260925-000000' }
         }
         @{ Root = $root; ProfilePath = $profilePath }
     }
+    function Add-Inventory {
+        param([string]$Root, [string]$Name)
+        $path = Join-Path $Root ".nsp-conditionalaccess\inventory\$($script:tenantId)\$Name.json"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        Copy-Item (Join-Path $script:fixtures 'Inventory.json') $path
+        $path
+    }
     function Use-Answers {
-        # Every Read-NSPChoice answers from this queue in order; $null means Q (back or quit).
-        # Tables the dashboard prints are silenced.
+        # Every menu answers from this queue in order, with the chosen value; $null means Q.
         param([object[]]$Choice)
         Mock Out-Host { } -ModuleName NSP.M365.ConditionalAccess
+        Mock Clear-NSPConsole { } -ModuleName NSP.M365.ConditionalAccess
         $script:answers = [System.Collections.Generic.Queue[object]]::new()
         foreach ($answer in $Choice) { $script:answers.Enqueue($answer) }
-        Mock Read-NSPChoice { if ($script:answers.Count) { $script:answers.Dequeue() } else { $null } } -ModuleName NSP.M365.ConditionalAccess
+        $next = { if ($script:answers.Count) { $script:answers.Dequeue() } else { $null } }
+        Mock Read-NSPMenu $next -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPChoice $next -ModuleName NSP.M365.ConditionalAccess
+    }
+    function Use-Output {
+        # Captures what the dashboard writes, as plain text lines.
+        $script:lines = [System.Collections.Generic.List[string]]::new()
+        Mock Write-NSPConsoleLine { $script:lines.Add($Message) } -ModuleName NSP.M365.ConditionalAccess
+        Mock Write-NSPConsoleHeader { $script:lines.Add("$Title | $Subtitle") } -ModuleName NSP.M365.ConditionalAccess
+        Mock Write-NSPConsoleRule { $script:lines.Add("-- $Title") } -ModuleName NSP.M365.ConditionalAccess
+        Mock Write-NSPConsoleSegment {
+            $script:lines.Add((@($Segment | ForEach-Object {
+                            if ($_ -is [string]) { $_ }
+                            elseif ($_ -is [System.Collections.IList]) { if ($_.Count -gt 2) { ([string]$_[0]).PadRight([int]$_[2]) } else { [string]$_[0] } }
+                            else { [string]$_.Text }
+                        }) -join ''))
+        } -ModuleName NSP.M365.ConditionalAccess
+    }
+    function Get-Screen { $script:lines -join "`n" }
+    function Use-ToolSession {
+        $tenantId = $script:tenantId
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = $tenantId; ClientId = 'client-1'; Account = 'admin@contoso.example' } } -ModuleName NSP.M365.ConditionalAccess
     }
 }
 
-Describe 'Dashboard menu' {
-    It 'gives every action a unique Id, a label, and a handler' {
+Describe 'Dashboard definition' {
+    It 'gives every task and every All tools item an Id, a label, a help line, and a handler' {
+        $tasks = @(InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardTask })
         $menu = InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardMenu }
-        $items = @($menu.Values | ForEach-Object { $_.Items })
-        $items.Count | Should -BeGreaterThan 10
+        $items = @($tasks) + @($menu.Values | ForEach-Object { $_.Items } | ForEach-Object { [pscustomobject]$_ })
+        $tasks.Count | Should -Be 8
         @($items | ForEach-Object { $_.Id } | Select-Object -Unique).Count | Should -Be $items.Count
         foreach ($item in $items) {
             $item.Label | Should -Not -BeNullOrEmpty
+            $item.Help | Should -Not -BeNullOrEmpty -Because "$($item.Id) needs a help line"
             $item.Action | Should -BeOfType [scriptblock]
         }
+        foreach ($category in $menu.Values) { $category.Help | Should -Not -BeNullOrEmpty }
     }
 }
 
 Describe 'Start-NSPConditionalAccess' {
     BeforeEach {
         Mock Read-NSPConditionalAccessText { '' } -ModuleName NSP.M365.ConditionalAccess
-        $script:lines = [System.Collections.Generic.List[string]]::new()
-        Mock Write-NSPConsoleLine { $script:lines.Add($Message) } -ModuleName NSP.M365.ConditionalAccess
+        Use-Output
     }
 
-    It 'shows the tenant and its state, and quits on Q' {
+    It 'draws the dashboard: tenant, session, every policy''s status, and what needs attention; quits on Q' {
         $config = Initialize-ConfigRoot
         Use-Answers @($null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
-        ($script:lines -join "`n") | Should -Match ([regex]::Escape($script:tenantId))
-        ($script:lines -join "`n") | Should -Match 'Profile: yes'
-        ($script:lines -join "`n") | Should -Match 'not connected to this tenant'
+        $screen = Get-Screen
+        $screen | Should -Match ([regex]::Escape($script:inventory.TenantDomain))
+        $screen | Should -Match 'not signed in \(C to sign in\)'
+        $screen | Should -Match 'built, hybrid'
+        $screen | Should -Match 'BASE-GEO-01\s+Found, not adopted'
+        $screen | Should -Match 'ADMIN-MFA-01\s+Not deployed'
+        $screen | Should -Match 'LockoutRisk: Only Allow Access from USA'
+        Should -Invoke Clear-NSPConsole -ModuleName NSP.M365.ConditionalAccess -Because 'the main screen is redrawn from a clear screen'
     }
 
     It 'does not count a session through another app as connected' {
         $config = Initialize-ConfigRoot
         $tenantId = $script:tenantId
         Mock Get-MgContext { [pscustomobject]@{ TenantId = $tenantId; ClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'; Account = 'admin@contoso.example' } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessInventory { throw 'should not inventory through another app' } -ModuleName NSP.M365.ConditionalAccess
         Use-Answers @($null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
-        ($script:lines -join "`n") | Should -Match 'through another app \(14d82eec'
-        Mock Get-MgContext { [pscustomobject]@{ TenantId = $tenantId; ClientId = 'client-1'; Account = 'admin@contoso.example' } } -ModuleName NSP.M365.ConditionalAccess
-        $script:lines.Clear()
-        Start-NSPConditionalAccess -ConfigRoot $config.Root
-        ($script:lines -join "`n") | Should -Match 'Session: signed in as admin@contoso.example'
-        ($script:lines -join "`n") | Should -Not -Match 'another app'
+        Get-Screen | Should -Match 'signed in through another app \(C to fix\)'
     }
 
-    It 'signs in again as the tool''s app after a registration repair' {
+    It 'takes an inventory when it opens signed in, and again after a run changed the tenant' {
+        $config = Initialize-ConfigRoot
+        Use-ToolSession
+        $root = $config.Root
+        $tenantId = $script:tenantId
+        Mock Get-NSPConditionalAccessInventory { [pscustomobject]@{ Policies = @(1, 2); NamedLocations = @(1) } } -ModuleName NSP.M365.ConditionalAccess
+        # The health check stands in for any action that runs something: it writes a run journal.
+        Mock Test-NSPConditionalAccessTenant {
+            $folder = Join-Path $root ".nsp-conditionalaccess\runs\$tenantId"
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            @{ RunId = 'r1'; Status = 'Completed'; Items = @() } | ConvertTo-Json | Set-Content (Join-Path $folder 'r1.json')
+        } -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Inventory -is [string] }
+        Use-Answers @('Health', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Should -Invoke Get-NSPConditionalAccessInventory -Times 2 -Exactly -ModuleName NSP.M365.ConditionalAccess
+    }
+
+    It 'sets up a new tenant from N: registers, signs in as the tool''s app, inventories, and builds the profile' {
+        $config = Initialize-ConfigRoot -NoTenant
+        $root = $config.Root
+        $tenantId = $script:tenantId
+        $domain = $script:inventory.TenantDomain
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Register-NSPConditionalAccessAppRegistration {
+            if ($Execute) {
+                $record = Join-Path $root "Config\Local\AppRegistrations\$tenantId.json"
+                New-Item -ItemType Directory -Path (Split-Path -Parent $record) -Force | Out-Null
+                @{ TenantId = $tenantId; TenantDomain = $domain; ClientId = 'client-1' } | ConvertTo-Json | Set-Content $record
+            }
+            [pscustomobject]@{ Status = $(if ($Execute) { 'Registered' } else { 'PlanOnly' }); TenantId = $tenantId; TenantDomain = $domain; AppName = 'x'; ClientId = 'client-1'; Actions = @('CreateApp'); Message = '' }
+        } -ModuleName NSP.M365.ConditionalAccess
+        Mock Connect-NSPConditionalAccessGraph { } -ModuleName NSP.M365.ConditionalAccess
+        Use-ToolSession
+        $fixtures = $script:fixtures
+        Mock Get-NSPConditionalAccessInventory {
+            $path = Join-Path $root ".nsp-conditionalaccess\inventory\$tenantId\20261001-000000.json"
+            New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+            Copy-Item (Join-Path $fixtures 'Inventory.json') $path
+            [pscustomobject]@{ Policies = @(); NamedLocations = @() }
+        } -ModuleName NSP.M365.ConditionalAccess
+        Mock New-NSPConditionalAccessTenantProfile { [pscustomobject]@{ Path = 'profile.json' } } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('<new>', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+
+        Should -Invoke Register-NSPConditionalAccessAppRegistration -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Execute }
+        Should -Invoke Connect-NSPConditionalAccessGraph -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Tenant -eq $tenantId }
+        Should -Invoke Get-NSPConditionalAccessInventory -Times 1 -Exactly -ModuleName NSP.M365.ConditionalAccess
+        Should -Invoke New-NSPConditionalAccessTenantProfile -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Interactive -and $Inventory -like '*20261001-000000.json' }
+    }
+
+    It 'offers sign-in first in Connection for a registered tenant, and signs in again after a repair' {
         $config = Initialize-ConfigRoot
         $tenantId = $script:tenantId
         Mock Register-NSPConditionalAccessAppRegistration {
@@ -89,36 +170,73 @@ Describe 'Start-NSPConditionalAccess' {
         } -ModuleName NSP.M365.ConditionalAccess
         Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
         Mock Connect-NSPConditionalAccessGraph { } -ModuleName NSP.M365.ConditionalAccess
-        Use-Answers @('0', 'Register', $null)
+        Use-Answers @('<connection>', 'Register', $null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
         Should -Invoke Connect-NSPConditionalAccessGraph -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Tenant -eq $tenantId }
+        Should -Invoke Read-NSPMenu -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Prompt -eq 'Connection' -and $Choices[0].Value -eq 'Connect' } -Because 'a registered tenant signs in first'
     }
 
-    It 'runs the chosen action with the latest inventory and the profile, then goes back' {
+    It 'runs a task with the latest inventory and the profile, explaining each finding' {
         $config = Initialize-ConfigRoot
-        Mock Test-NSPConditionalAccessTenant { [pscustomobject]@{ Severity = 'Info'; Rule = 'X'; Subject = 'Y'; Message = 'Z' } } -ModuleName NSP.M365.ConditionalAccess
-        Use-Answers @('1', 'Preflight', $null, $null)
+        Mock Test-NSPConditionalAccessTenant { [pscustomobject]@{ Severity = 'Error'; Rule = 'LockoutRisk'; Subject = 'Y'; Message = 'Z' } } -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Inventory -is [string] }
+        Use-Answers @('Health', $null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
         Should -Invoke Test-NSPConditionalAccessTenant -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter {
             $Inventory -like '*20260925-000000.json' -and $TenantProfile -eq $config.ProfilePath
         }
+        Get-Screen | Should -Match 'What to do: An On block policy reaches a breakglass account'
     }
 
     It 'explains what is missing instead of failing' {
         $config = Initialize-ConfigRoot -NoInventory
-        Use-Answers @('3', 'Plan', $null, $null)
+        Use-Answers @('Deploy', $null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
-        ($script:lines -join "`n") | Should -Match 'No saved inventory yet'
+        Get-Screen | Should -Match 'No saved inventory yet\. Sign in \(C\)'
+    }
+
+    It 'opens All tools by category and runs an item there' {
+        $config = Initialize-ConfigRoot
+        Mock Test-NSPConditionalAccessTenant { } -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Inventory -is [string] }
+        Use-Answers @('<all>', '1', 'Preflight', $null, $null, $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Should -Invoke Test-NSPConditionalAccessTenant -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Inventory -is [string] }
+    }
+
+    It 'lays out the pieces and maps every policy in plain words' {
+        $config = Initialize-ConfigRoot
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('<guide>', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        $screen = Get-Screen
+        $screen | Should -Match '2\. Tenant profile'
+        $screen | Should -Match 'NSP-BASE-MFA-01 Require MFA from non-trusted locations'
+        $screen | Should -Match 'Where\s+anywhere except trusted locations \(the office\)'
+        $screen | Should -Match 'Policies.NSP-BASE-MFA-01\.psd1'
+    }
+}
+
+Describe 'Country codes' {
+    BeforeEach { Use-Output; Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess }
+
+    It 'links the reference list, names each country, and asks again for a bad code' {
+        $script:typed = [System.Collections.Generic.Queue[string]]::new(); 'D1', 'de, mx' | ForEach-Object { $script:typed.Enqueue($_) }
+        Mock Read-NSPConditionalAccessText { $script:typed.Dequeue() } -ModuleName NSP.M365.ConditionalAccess
+        $codes = InModuleScope NSP.M365.ConditionalAccess { Read-NSPConditionalAccessCountry -Multiple }
+        $codes | Should -Be @('DE', 'MX')
+        $screen = Get-Screen
+        $screen | Should -Match 'wikipedia\.org/wiki/ISO_3166-1_alpha-2'
+        $screen | Should -Match 'Not a two-letter code: D1'
+        $screen | Should -Match 'DE Germany'
     }
 }
 
 Describe 'Plan review' {
     BeforeEach {
         Mock Read-NSPConditionalAccessText { '' } -ModuleName NSP.M365.ConditionalAccess
-        Mock Write-NSPConsoleLine { } -ModuleName NSP.M365.ConditionalAccess
+        Use-Output
     }
 
-    It 'records the decisions made item by item through the normal decision command' {
+    It 'records the decisions made item by item through the normal decision command, explaining the policy' {
         $config = Initialize-ConfigRoot
         $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $script:inventory -TenantProfile $config.ProfilePath -ConfigRoot $config.Root -Save
         Use-Answers @('NSP-BASE-GEO-01', 'Approve', 'NSP-BASE-MFA-01', 'Skip', '<done>')
@@ -127,5 +245,73 @@ Describe 'Plan review' {
         $saved = Get-Content $plan.Path -Raw | ConvertFrom-Json
         (@($saved.Items | Where-Object ItemId -eq 'NSP-BASE-GEO-01')[0]).Decision | Should -Be 'Approved'
         (@($saved.Items | Where-Object ItemId -eq 'NSP-BASE-MFA-01')[0]).Decision | Should -Be 'Skipped'
+        Get-Screen | Should -Match 'Blocks every user except breakglass from signing in outside the tenant home country'
+        Get-Screen | Should -Match 'Where\s+anywhere except the home country \(US\)'
+    }
+
+    It 'shows only the focused items, and approves all of them at once' {
+        $config = Initialize-ConfigRoot
+        $plan = New-NSPConditionalAccessDeploymentPlan -Inventory $script:inventory -TenantProfile $config.ProfilePath -ConfigRoot $config.Root -Save
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('<all>', '<done>')
+        $approved = InModuleScope NSP.M365.ConditionalAccess -Parameters @{ Path = $plan.Path } { param($Path) Invoke-NSPConditionalAccessPlanReview -PlanPath $Path -Focus 'NSP-BASE-GEO-01', 'NSP-ADMIN-MFA-01' }
+        $approved | Should -Be 2
+        @((Get-Content $plan.Path -Raw | ConvertFrom-Json).Items | Where-Object Decision -eq 'Approved' | ForEach-Object ItemId) | Should -Be @('NSP-ADMIN-MFA-01', 'NSP-BASE-GEO-01')
+        Get-Screen | Should -Match 'other item\(s\) in this plan belong to other tasks'
+    }
+}
+
+Describe 'Guided deployment' {
+    BeforeAll {
+        InModuleScope NSP.M365.ConditionalAccess { $script:ConfirmAppliedDelaySeconds = @(0, 0, 0) }
+        . (Join-Path $PSScriptRoot 'Support\Get-FakeConditionalAccessTenant.ps1')
+        . (Join-Path $PSScriptRoot 'Support\Get-AppliedDevTenant.ps1')
+    }
+    AfterAll {
+        Set-NSPGraphTransport -Name MgGraphRequest
+        InModuleScope NSP.M365.ConditionalAccess { $script:ConfirmAppliedDelaySeconds = $null }
+    }
+    BeforeEach {
+        Mock Read-NSPConditionalAccessText { '' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        Use-Output
+    }
+
+    It 'creates the missing group first, re-inventories, then offers the policy that waited for it' {
+        $tenant = Get-AppliedTenant 'guided'
+        $tenantId = $script:tenantId
+        $registration = Join-Path $tenant.Root "Config\Local\AppRegistrations\$tenantId.json"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $registration) -Force | Out-Null
+        @{ TenantId = $tenantId; TenantDomain = 'contoso.example'; ClientId = 'client-1' } | ConvertTo-Json | Set-Content $registration
+        $live = Get-LiveInventory $tenant
+        $first = Join-Path $tenant.Root ".nsp-conditionalaccess\inventory\$tenantId\20260925-000000.json"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $first) -Force | Out-Null
+        $live | ConvertTo-Json -Depth 32 | Set-Content $first
+        Use-ToolSession
+        $script:guidedTenant = $tenant
+        Mock Get-NSPConditionalAccessInventory {
+            $path = Join-Path $script:guidedTenant.Root ".nsp-conditionalaccess\inventory\$($script:tenantId)\20260926-000000.json"
+            Get-LiveInventory $script:guidedTenant | ConvertTo-Json -Depth 32 | Set-Content $path
+            [pscustomobject]@{ Policies = @(); NamedLocations = @() }
+        } -ModuleName NSP.M365.ConditionalAccess
+
+        # Pass 1 approves the group (and the on-premises script); pass 2 approves the policy.
+        Use-Answers @('<all>', '<done>', '<all>', '<done>')
+        InModuleScope NSP.M365.ConditionalAccess -Parameters @{ Root = $tenant.Root; TenantId = $tenantId } {
+            param($Root, $TenantId)
+            # The executor confirms each item; the console answers that prompt, the test host cannot.
+            $ConfirmPreference = 'None'
+            $s = @{ TenantId = $TenantId; ConfigRoot = $Root; Cache = @{}; InventoryWanted = $false }
+            $s.State = Get-NSPConditionalAccessDashboardState -TenantId $TenantId -ConfigRoot $Root
+            Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Test' -Focus { param($item) $item.ItemId -eq 'NSP-INTUNE-MFA-01' }
+        }
+
+        @($tenant.Fake.Groups.Values | Where-Object { $_.displayName -like '*MFACatchAll*' }).Count | Should -Be 1
+        $created = @($tenant.Fake.Policies.Values | Where-Object { $_.displayName -like 'NSP-INTUNE-MFA-01*' })
+        $created.Count | Should -Be 1
+        $created[0].state | Should -Be 'enabledForReportingButNotEnforced'
+        Should -Invoke Get-NSPConditionalAccessInventory -Times 1 -Exactly -ModuleName NSP.M365.ConditionalAccess
+        Get-Screen | Should -Match 'were waiting for what just ran: NSP-INTUNE-MFA-01'
     }
 }

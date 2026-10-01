@@ -1,8 +1,35 @@
 # Operating NSP.M365.ConditionalAccess
 
-The runbook for technicians: every task, in the order you meet it. The dashboard
-(`.\Start-NSPConditionalAccess.ps1`) offers each of these as a menu entry. The commands below are
-what it runs, for scripting or when you want the detail.
+The runbook for technicians: every task, in the order you meet it. The commands below are what the
+dashboard runs, for scripting or when you want the detail.
+
+The dashboard (`.\Start-NSPConditionalAccess.ps1`) is the usual way in:
+- **The main screen.** The tenant, the session, the inventory's age, Security Defaults, each
+  policy's status, and what needs attention.
+- **"What do you want to do?"** Lists the tasks below. Each explains itself, asks its questions,
+  plans only its own items, and walks through the review and the run.
+- **Waiting items.** When a policy has to wait for a group or location the same task creates,
+  the dashboard re-inventories and offers it in a second pass.
+- **H, "How it fits together".** Lays out the pieces (templates, tenant profile, plan, run) and
+  where each kind of change is made, then maps every policy in plain words: who, which apps,
+  where, what it requires, and its status in this tenant.
+- **N, new tenant.** Registers the app, signs in, takes an inventory, and builds the profile, in
+  that order.
+- **A, all tools.** Every single step by category.
+- **Fresh inventories.** The dashboard takes one (read-only) when it opens signed in, after you
+  sign in, and after any run.
+
+| Dashboard task | Section |
+|---|---|
+| N New tenant | [Onboard a tenant](#onboard-a-tenant) |
+| Deploy policies from the templates | [Deploy policies](#deploy-policies) |
+| Turn policies on | [Enforce](#enforce-report-only-to-on) |
+| Add travel | [Travel](#travel) |
+| Update trusted locations | [Trusted locations](#trusted-locations) |
+| Protect MFA setup | [Security-info registration](#security-info-registration-tap) |
+| Find users without MFA coverage | [Coverage](#coverage-mfacatchall) |
+| Check tenant health | `Test-NSPConditionalAccessTenant`, with what to do for each finding |
+| Undo or resume a run | [Undo a run](#undo-a-run) |
 
 Every change follows the same pattern:
 
@@ -26,6 +53,7 @@ $profilePath = '.\Config\Local\TenantProfiles\<tenant id>.json'
 - [Deploy policies](#deploy-policies)
 - [Hybrid groups: create, sync, bind](#hybrid-groups-create-sync-bind)
 - [Enforce (report-only to On)](#enforce-report-only-to-on)
+- [Trusted locations](#trusted-locations)
 - [Security-info registration (TAP)](#security-info-registration-tap)
 - [Travel](#travel)
 - [Coverage (MFACatchAll)](#coverage-mfacatchall)
@@ -137,6 +165,46 @@ the policy were On (for example, no breakglass exclusion on a block policy) bloc
 To go back: `New-NSPConditionalAccessPromotionPlan ... -TargetState ReportOnly`, or undo the
 promotion run. `-TargetState Disabled` turns a policy off (no gates), for a `Deselected` one.
 
+**Security Defaults.** While Security Defaults is on, Graph refuses to turn any Conditional Access
+policy On. The inventory records whether it's on, and the preflight warns
+(`SecurityDefaultsEnabled`). Report-only policies can still be deployed. The promotion plan then
+starts with a `securitydefaults` item (`DisableSecurityDefaults`), and every promotion depends on
+it, so it runs moments before the first policy goes On.
+
+Turning it off only then matters. Security Defaults is the tenant's only MFA enforcement during
+the report-only weeks.
+
+Its review warns that Security Defaults also blocks legacy authentication and makes everyone
+register for MFA. Approve the baseline MFA policies in the same run.
+
+Undo turns it back on, as the last item. The run refuses while any policy is still On.
+
+## Trusted locations
+
+Trusted locations are IP named locations marked trusted, holding the office's public addresses.
+The policies call them `AllTrusted`:
+- NSP-BASE-MFA-01 asks for MFA only away from them;
+- NSP-BASE-BLOCK-01 lets office-only staff sign in only from them;
+- REG-01 and REG-02 let people set up MFA there.
+
+```powershell
+# A new office, or a new address for an existing one:
+$plan = New-NSPConditionalAccessTrustedLocationPlan -Inventory $inventory -Name 'Main office' -AddRange '203.0.113.10' -Save
+# Replace an address (the ISP changed it):
+$plan = New-NSPConditionalAccessTrustedLocationPlan -Inventory $inventory -Name 'Main office' -AddRange '198.51.100.7' -RemoveRange '203.0.113.10/32' -Save
+Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId $plan.Items[0].ItemId -Decision Approve
+```
+
+- **Name.** If no IP location has the name, it is created, trusted. Otherwise its ranges change.
+- **Ranges.** A bare address becomes `/32` (or `/128`). The plan refuses to leave a location
+  empty.
+- **Warnings.** It warns about private addresses (10.x, 172.16-31.x, 192.168.x never reach
+  Entra), very broad ranges, and untrusting the last trusted location.
+- **Run and undo.** The run re-reads the location and refuses if it changed since the plan. Undo
+  restores the earlier ranges, or deletes a location the run created.
+
+To find the office's public address, search the web for "what is my IP" from a PC in the office.
+
 ## Security-info registration (TAP)
 
 How registering MFA methods is protected is a per-tenant choice:
@@ -172,6 +240,11 @@ Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'CA'        
 Add-NSPConditionalAccessTravel -TenantProfile $profilePath -TripName 'Sales Tokyo' -Country 'FR', 'JP' -EndDate '2026-10-30'
 Get-NSPConditionalAccessTravel -TenantProfile $profilePath | Format-Table
 ```
+
+Country codes are ISO 3166-1 alpha-2 (two letters):
+[the list on Wikipedia](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2#Officially_assigned_code_elements).
+Watch the ones that aren't obvious. GB is the United Kingdom (not UK), CH is Switzerland, and
+DE is Germany. The dashboard shows each code's country name to confirm before recording it.
 
 Then, in order. Each step is a normal plan and run:
 
@@ -302,6 +375,9 @@ Undo reverses a run's completed items, newest first:
 | bound a synced group | unbinds it |
 | deleted a named location | recreates it |
 | added a user to MFACatchAll | removes them |
+| changed a trusted location's ranges | restores the earlier ranges |
+| created a trusted location | deletes it |
+| turned Security Defaults off | turns it back on, last, once no policy is On |
 
 Anything changed since the run is refused rather than overwritten. Some things can't be undone,
 and the plan lists them with the reason:

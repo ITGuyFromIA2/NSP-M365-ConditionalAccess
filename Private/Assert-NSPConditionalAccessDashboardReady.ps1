@@ -9,6 +9,6 @@ function Assert-NSPConditionalAccessDashboardReady {
         [switch]$Inventory,
         [switch]$TenantProfile
     )
-    if ($TenantProfile -and -not $Session.State.ProfilePath) { throw 'No tenant profile yet. Use Tenant profile > Build or rebuild the profile.' }
-    if ($Inventory -and -not $Session.State.Inventory) { throw 'No saved inventory yet. Use Discover > Take an inventory.' }
+    if ($TenantProfile -and -not $Session.State.ProfilePath) { throw 'No tenant profile yet. Press N to set up a tenant, or All tools > Tenant profile > Build the profile.' }
+    if ($Inventory -and -not $Session.State.Inventory) { throw 'No saved inventory yet. Sign in (C) and the dashboard takes one, or press I.' }
 }

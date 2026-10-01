@@ -282,14 +282,18 @@ function Get-NSPConditionalAccessDashboardTask {
                 if ($slot -eq 'MFAExempt') {
                     # The exempt group must exist where the users are: in the cloud (a cloud-only
                     # company, or cloud-only users) and, in a hybrid tenant, on-premises too.
+                    # Up to two passes: an existing AD exempt group is bound first, and its cloud-only
+                    # twin (for cloud-only accounts) is added in the second.
                     Assert-NSPConditionalAccessDashboardReady $s -Inventory
-                    $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
-                    $synced = @{}
-                    foreach ($group in @($inventory.Groups)) { $synced[[string]$group.id] = [bool]$group.onPremisesSyncEnabled }
-                    $ids = @(if ($groups.PSObject.Properties['MFAExempt']) { @($groups.MFAExempt.Ids) | Where-Object { $_ } })
-                    $needsGroup = -not $ids.Count -or ($s.State.Profile.Hybrid -and -not @($ids | Where-Object { -not $synced[[string]$_] }).Count)
-                    if ($needsGroup) {
-                        Write-NSPConsoleLine '  The exempt group is not in the cloud yet. Creating it comes first (reviewed like any change); the bulk add continues after.' -Role Heading
+                    for ($round = 1; $round -le 2; $round++) {
+                        $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
+                        $synced = @{}
+                        foreach ($group in @($inventory.Groups)) { $synced[[string]$group.id] = [bool]$group.onPremisesSyncEnabled }
+                        $ids = @(if ($groups.PSObject.Properties['MFAExempt']) { @($groups.MFAExempt.Ids) | Where-Object { $_ } })
+                        $needsGroup = -not $ids.Count -or ($s.State.Profile.Hybrid -and -not @($ids | Where-Object { -not $synced[[string]$_] }).Count)
+                        if (-not $needsGroup) { break }
+                        $what = if ($ids.Count) { 'The exempt group has no cloud-only twin yet, so cloud-only accounts could not be added. Creating it comes next' } else { 'The exempt group is not in the cloud yet. Creating (or binding) it comes first' }
+                        Write-NSPConsoleLine "  $what (reviewed like any change); the bulk add continues after." -Role Heading
                         Read-NSPConditionalAccessText -Prompt 'Press Enter to plan it' | Out-Null
                         Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Create the exempt group' -PlanArguments @{ GroupSlot = 'MFAExempt' } -Focus { param($item) $item.ItemId -like '*:MFAExempt' }
                         $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot

@@ -9,7 +9,12 @@ function Test-NSPConditionalAccessTenant {
           - ProfileTenantMismatch: the profile and inventory are from different tenants.
           - LockoutRisk: an enabled block policy applies to a breakglass account and does not exclude it.
           - BreakGlassDisabled: a breakglass account is disabled.
+          - TapMethodDisabled: a selected definition needs the TAP-only strength, and the
+            Temporary Access Pass method is off.
         Warning:
+          - TapMethodUnverified / TapOneTimeOnly / TapNotForAllUsers: the Temporary Access Pass
+            settings could not be read, allow only one-time passes, or target only some groups.
+          - StrengthNotFound: a bound authentication strength is gone from the tenant.
           - BreakGlassNotExcluded: an enabled non-block policy applies to breakglass and does not exclude it.
           - BreakGlassUnverified: a breakglass account is absent from the inventory, or a policy is
             scoped by groups or roles and the inventory has no memberships to decide it.
@@ -19,7 +24,7 @@ function Test-NSPConditionalAccessTenant {
           - MissingApplication / AmbiguousApplication: an application named by a definition is not resolvable.
         Info:
           - OrphanNamedLocation: an unreferenced duplicate of a bound country location (cleanup candidate).
-          - MissingGroupSlot / MissingCountry: the planner will propose creating it.
+          - MissingGroupSlot / MissingCountry / MissingStrength: the planner will propose creating it.
           - TemplatePolicy: Microsoft-managed or template-based; excluded from adoption and drift.
 
           - BreakGlassExcludedByGroup: breakglass is excluded only through a group or role.
@@ -203,6 +208,44 @@ function Test-NSPConditionalAccessTenant {
     }
     foreach ($iso in Get-List $TenantProfile 'MissingCountries') {
         Add-Finding Info MissingCountry $iso 'No named location bound; the planner will propose creating one.'
+    }
+
+    # Authentication strengths the selected definitions use, and the Temporary Access Pass method
+    # the TAP-only strength depends on.
+    $selected = @(Get-NSPConditionalAccessDefinition | Where-Object { Test-NSPConditionalAccessDefinitionSelected -Definition $_ -TenantProfile $TenantProfile })
+    $strengthUse = @{}
+    foreach ($definition in $selected) {
+        foreach ($reference in @(Get-NSPConditionalAccessDefinitionReference -Definition $definition | Where-Object Kind -eq 'Strength')) {
+            if (-not $strengthUse.ContainsKey($reference.Name)) { $strengthUse[$reference.Name] = [System.Collections.Generic.List[string]]::new() }
+            $strengthUse[$reference.Name].Add($definition['Id'])
+        }
+    }
+    $boundStrengths = Get-Value $TenantProfile 'AuthenticationStrengths'
+    $liveStrengthIds = @(Get-List $Inventory 'AuthenticationStrengths' | ForEach-Object { Get-Value $_ 'id' })
+    foreach ($name in $strengthUse.Keys) {
+        $id = Get-Value $boundStrengths $name
+        if (-not $id) { Add-Finding Info MissingStrength $name "No authentication strength bound; the planner will propose creating or binding one for $($strengthUse[$name] -join ', ')." }
+        elseif ((Get-Value $Inventory 'AuthenticationStrengths') -and $id -notin $liveStrengthIds) {
+            Add-Finding Warning StrengthNotFound $name "The bound authentication strength $id is not in the tenant. Remove the binding from the tenant profile and re-plan."
+        }
+    }
+    if ($strengthUse.ContainsKey('TapOnly')) {
+        $tap = Get-Value $Inventory 'TemporaryAccessPass'
+        $users = $strengthUse['TapOnly'] -join ', '
+        if ($null -eq $tap) { Add-Finding Warning TapMethodUnverified 'Temporary Access Pass' "The inventory predates Temporary Access Pass checks; take a new inventory. Used by: $users." }
+        elseif (-not (Get-Value $tap 'Available')) { Add-Finding Warning TapMethodUnverified 'Temporary Access Pass' "The method settings could not be read ($(Get-Value $tap 'Reason')). Used by: $users." }
+        else {
+            if ((Get-Value $tap 'State') -ne 'enabled') {
+                Add-Finding Error TapMethodDisabled 'Temporary Access Pass' "The Temporary Access Pass method is $(Get-Value $tap 'State'). Enforcing $users would block every registration. Enable it under Authentication methods first."
+            }
+            if ((Get-Value $tap 'IsUsableOnce') -eq $true) {
+                Add-Finding Warning TapOneTimeOnly 'Temporary Access Pass' 'Every pass is one-time (isUsableOnce): multi-use passes cannot be issued. Clear "Require one-time use" if multi-use passes are wanted.'
+            }
+            $targets = @(Get-List $tap 'IncludeTargets' | ForEach-Object { Get-Value $_ 'Id' })
+            if ($targets -notcontains 'all_users') {
+                Add-Finding Warning TapNotForAllUsers 'Temporary Access Pass' "The method targets only some groups ($($targets -join ', ')); users outside them cannot get a pass and so cannot register under $users."
+            }
+        }
     }
 
     $order = @{ Error = 0; Warning = 1; Info = 2 }

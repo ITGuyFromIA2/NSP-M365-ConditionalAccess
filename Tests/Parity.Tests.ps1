@@ -24,7 +24,8 @@ Describe 'Legacy parity' {
     It 'maps every legacy golden file and every shipped definition exactly once' {
         $map = Import-PowerShellDataFile -Path (Join-Path $script:fixtureRoot 'LegacyParity\LegacyMap.psd1')
         $golden = @(Get-ChildItem (Join-Path $script:fixtureRoot 'LegacyParity') -Filter '*.json' | Select-Object -ExpandProperty BaseName)
-        $shipped = @(Get-NSPConditionalAccessDefinition | ForEach-Object { $_['Id'] })
+        # Definitions new with the module (no legacy wizard file) say so in Notes.
+        $shipped = @(Get-NSPConditionalAccessDefinition | Where-Object { $_['Notes'] -notlike 'New with the module*' } | ForEach-Object { $_['Id'] })
 
         @(Compare-Object $golden @($map.Keys)).Count | Should -Be 0
         @(Compare-Object $shipped @($map.Values)).Count | Should -Be 0

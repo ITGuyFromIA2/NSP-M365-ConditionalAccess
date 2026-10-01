@@ -130,6 +130,23 @@ Describe 'New-NSPConditionalAccessTenantProfile' {
             Should -Throw '*already exists*'
     }
 
+    It 'keeps travel, coverage, options, strengths, and travel country bindings on a forced rebuild' {
+        $result = Invoke-Build -Extra @{ BreakGlassId = 'u-bg'; AcceptProposals = $true; GroupId = @{ RestrictExternal = 'g-rx-1' } }
+        Set-NSPConditionalAccessTenantOption -TenantProfile $result.Path -Registration TapEverywhere -Confirm:$false | Out-Null
+        $saved = Get-Content $result.Path -Raw | ConvertFrom-Json
+        $saved | Add-Member -NotePropertyName Travel -NotePropertyValue ([pscustomobject]@{ SessionHours = 12; Entries = [pscustomobject]@{ FR = [pscustomobject]@{ Kind = 'Country'; Countries = @('FR'); Ids = @('g-fr') } } })
+        $saved | Add-Member -NotePropertyName AuthenticationStrengths -NotePropertyValue ([pscustomobject]@{ TapOnly = 'str-1' })
+        $saved.NamedLocations.Countries | Add-Member -NotePropertyName FR -NotePropertyValue 'loc-fr'
+        $saved | ConvertTo-Json -Depth 10 | Set-Content $result.Path
+
+        $rebuilt = New-NSPConditionalAccessTenantProfile -Inventory (Get-TestInventory) -ConfigRoot $TestDrive -BreakGlassId 'u-bg' -AcceptProposals -GroupId @{ RestrictExternal = 'g-rx-1' } -Force
+        $after = Get-Content $rebuilt.Path -Raw | ConvertFrom-Json
+        $after.Options.Registration | Should -Be 'TapEverywhere'
+        $after.Travel.Entries.FR.Ids | Should -Be @('g-fr')
+        $after.AuthenticationStrengths.TapOnly | Should -Be 'str-1'
+        $after.NamedLocations.Countries.FR | Should -Be 'loc-fr'
+    }
+
     It 'produces a profile the resolver uses, and refuses policies that need a missing slot' {
         $result = Invoke-Build -Extra @{ BreakGlassId = 'u-bg'; AcceptProposals = $true; GroupId = @{ RestrictExternal = 'g-rx-1' } }
         $saved = Get-Content $result.Path -Raw | ConvertFrom-Json

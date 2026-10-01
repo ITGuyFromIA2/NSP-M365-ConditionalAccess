@@ -14,6 +14,7 @@ function Get-NSPConditionalAccessInventory {
             reference it, sorted by how many policies exclude it (NotFound if since deleted);
           - group and active role memberships (transitive) of breakglass candidates and referenced
             users, so the preflight can evaluate group- and role-scoped policies;
+          - custom authentication strengths, and the Temporary Access Pass method settings;
           - directory sync accounts (members of either directory-sync role);
           - directory role templates, cross-checked against the module's role table;
           - service principals for each application name the definitions reference.
@@ -65,6 +66,23 @@ function Get-NSPConditionalAccessInventory {
     $groups = @(Invoke-NSPGraphCollection -Uri (Get-Query 'groups' "securityEnabled eq true" 'id,displayName,onPremisesSyncEnabled,mailEnabled,securityEnabled,groupTypes'))
     $breakGlass = @(Invoke-NSPGraphCollection -Uri (Get-Query 'users' "startswith(displayName,'breakglass') or startswith(userPrincipalName,'breakglass')" 'id,displayName,userPrincipalName,accountEnabled,onPremisesSyncEnabled'))
     $roleTemplates = @(Invoke-NSPGraphCollection -Uri (Get-Query 'directoryRoleTemplates' -Select 'id,displayName'))
+    $strengths = @(Invoke-NSPGraphCollection -Uri 'policies/authenticationStrengthPolicies' | Where-Object { $_['policyType'] -eq 'custom' } | ForEach-Object {
+            [ordered]@{ id = $_['id']; displayName = $_['displayName']; policyType = $_['policyType']; allowedCombinations = @($_['allowedCombinations']) }
+        })
+    # The Temporary Access Pass method settings, for the TAP-only registration policies. A read
+    # failure is recorded, not thrown: the preflight reports it as unverified.
+    $tapMethod = try {
+        $tap = Invoke-NSPGraphRequest -Uri 'policies/authenticationMethodsPolicy/authenticationMethodConfigurations/TemporaryAccessPass'
+        [ordered]@{
+            Available = $true
+            State = $tap['state']
+            IsUsableOnce = $tap['isUsableOnce']
+            DefaultLifetimeInMinutes = $tap['defaultLifetimeInMinutes']
+            IncludeTargets = @($tap['includeTargets'] | Where-Object { $_ } | ForEach-Object { [ordered]@{ Id = $_['id']; TargetType = $_['targetType'] } })
+        }
+    } catch {
+        [ordered]@{ Available = $false; Reason = "$_" }
+    }
 
     # Users are resolved once each. A user deleted since a policy referenced it is kept as NotFound:
     # a stale exclusion is itself a finding, not an error.
@@ -174,6 +192,8 @@ function Get-NSPConditionalAccessInventory {
         ReferencedUsers = @($referencedUsers | Sort-Object { - @($_.ExcludedBy).Count }, DisplayName)
         SyncAccounts = @($syncAccounts)
         Memberships = $memberships
+        AuthenticationStrengths = $strengths
+        TemporaryAccessPass = $tapMethod
         RoleTemplates = $roleTemplates
         RoleTableCheck = @($roleTableCheck)
         Directory = [ordered]@{ Applications = $applications }

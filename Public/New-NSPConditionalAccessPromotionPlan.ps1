@@ -18,6 +18,12 @@ function New-NSPConditionalAccessPromotionPlan {
             how many sign-ins it would have blocked. Missing or unavailable impact data is a warning.
 
         -TargetState ReportOnly plans the reverse (a rollback from On) and has no gates.
+        -TargetState Disabled turns a policy off from either state, also without gates: for a
+        definition the tenant's options no longer select (Deselected in the deployment plan),
+        once its replacement is On.
+
+        A policy that requires the TAP-only authentication strength is also blocked while the
+        Temporary Access Pass method is off, and warned about its other TAP findings.
 
         The result has the deployment plan's shape, so Set-NSPConditionalAccessPlanDecision,
         Get-NSPConditionalAccessPlanSummary, and the run commands work on it unchanged.
@@ -32,7 +38,7 @@ function New-NSPConditionalAccessPromotionPlan {
         [Parameter(Mandatory)]$Inventory,
         [Parameter(Mandatory)]$TenantProfile,
         [string[]]$DefinitionId,
-        [ValidateSet('Enabled', 'ReportOnly')][string]$TargetState = 'Enabled',
+        [ValidateSet('Enabled', 'ReportOnly', 'Disabled')][string]$TargetState = 'Enabled',
         $Impact,
         [ValidateRange(0, 365)][int]$MinimumSoakDays = 7,
         [switch]$Save,
@@ -50,8 +56,9 @@ function New-NSPConditionalAccessPromotionPlan {
     }
     $deployment = New-NSPConditionalAccessDeploymentPlan -Inventory $Inventory -TenantProfile $TenantProfile -ConfigRoot $ConfigRoot -WhatIf:$false
     $ownership = Get-NSPConditionalAccessOwnership -TenantId $tenantId -ConfigRoot $ConfigRoot
-    $fromState = if ($TargetState -eq 'Enabled') { 'enabledForReportingButNotEnforced' } else { 'enabled' }
-    $toState = if ($TargetState -eq 'Enabled') { 'enabled' } else { 'enabledForReportingButNotEnforced' }
+    $fromStates = switch ($TargetState) { 'Enabled' { @('enabledForReportingButNotEnforced') } 'ReportOnly' { @('enabled') } 'Disabled' { @('enabled', 'enabledForReportingButNotEnforced') } }
+    $toState = switch ($TargetState) { 'Enabled' { 'enabled' } 'ReportOnly' { 'enabledForReportingButNotEnforced' } 'Disabled' { 'disabled' } }
+    $fromState = $fromStates -join ' or '
     $now = (Get-Date).ToUniversalTime()
 
     $requested = if ($DefinitionId) { @($DefinitionId) } else { @($ownership.Keys | Sort-Object) }
@@ -67,8 +74,8 @@ function New-NSPConditionalAccessPromotionPlan {
         if (-not $record) { $blockers.Add('Not owned by this tool. Adopt or create it with a deployment plan first.') }
         elseif (-not $live) { $blockers.Add("The owned policy $($record.ObjectId) is not in the inventory. Re-inventory and re-plan.") }
         elseif ($liveState -eq $toState) { }
-        elseif ($liveState -ne $fromState) { $blockers.Add("State is $liveState. Only $fromState policies can move to $toState.") }
-        elseif (-not $deployItem -or $deployItem.Action -ne 'NoChange') {
+        elseif ($liveState -notin $fromStates) { $blockers.Add("State is $liveState. Only $fromState policies can move to $toState.") }
+        elseif ($TargetState -ne 'Disabled' -and (-not $deployItem -or $deployItem.Action -ne 'NoChange')) {
             $blockers.Add("The live policy does not match its definition (deployment plan: $(if ($deployItem) { $deployItem.Action } else { 'not planned' })). Apply that first, so what soaked is what gets enforced.")
         }
 
@@ -77,9 +84,13 @@ function New-NSPConditionalAccessPromotionPlan {
             # Preflight as if this one policy were already On.
             $simulated = $Inventory | ConvertTo-Json -Depth 32 | ConvertFrom-Json
             foreach ($policy in @($simulated.Policies)) { if ($policy.id -eq $record.ObjectId) { $policy.state = 'enabled' } }
+            # A policy requiring the TAP-only strength also answers for the Temporary Access Pass method.
+            $definition = @(Get-NSPConditionalAccessDefinition -Id $id)[0]
+            $usesTap = $definition -and @(Get-NSPConditionalAccessDefinitionReference -Definition $definition | Where-Object { $_.Kind -eq 'Strength' -and $_.Name -eq 'TapOnly' }).Count
             foreach ($finding in Test-NSPConditionalAccessTenant -Inventory $simulated -TenantProfile $TenantProfile) {
-                if ($finding.Subject -eq $name -and $finding.Severity -eq 'Error') { $blockers.Add("$($finding.Rule): $($finding.Message)") }
-                elseif ($finding.Subject -eq $name -and $finding.Severity -eq 'Warning') { $warnings.Add("$($finding.Rule): $($finding.Message)") }
+                $concerns = $finding.Subject -eq $name -or ($usesTap -and $finding.Subject -eq 'Temporary Access Pass')
+                if ($concerns -and $finding.Severity -eq 'Error') { $blockers.Add("$($finding.Rule): $($finding.Message)") }
+                elseif ($concerns -and $finding.Severity -eq 'Warning') { $warnings.Add("$($finding.Rule): $($finding.Message)") }
                 elseif ($finding.Rule -eq 'BreakGlassDisabled') { $blockers.Add("$($finding.Rule) ($($finding.Subject)): $($finding.Message)") }
             }
 

@@ -11,7 +11,8 @@ No output means it passed.
     Version = 1                       # bump on any behavior change
     Description = 'What it does, in plain words.'
     Notes = 'Origin, known quirks, review notes.'     # optional
-    LegacyNames = @('Old display name')   # optional: names existing tenants use for this policy (adoption matching)
+    LegacyNames = @('Old display name')   # optional: names existing tenants use for this policy (adoption matching, by name key)
+    Option = 'Registration=TrustedLocations'   # optional: deployed only in tenants whose profile chooses this value
     DefaultState = 'reportOnly'       # reportOnly | disabled | enabled
     # RequireBreakGlassExclusion = $false   # only as a deliberate, reviewed exception
 
@@ -23,7 +24,7 @@ No output means it passed.
     ClientAppTypes = @()
     SignInRiskLevels = @()
 
-    Grant = @{ Operator = 'OR'; BuiltInControls = @('mfa') }
+    Grant = @{ Operator = 'OR'; BuiltInControls = @('mfa') }   # or AuthenticationStrength = '{Strength:TapOnly}'
     Session = @{ SignInFrequency = @{ Value = 30; Type = 'days' } }
 }
 ```
@@ -44,6 +45,7 @@ Omit anything you don't use. Every value is either a **reference**, resolved per
 | `ClientAppTypes` | — | `all`, `browser`, `mobileAppsAndDesktopClients`, `exchangeActiveSync`, `easSupported`, `other` |
 | `SignInRiskLevels` | — | `low`, `medium`, `high`, `hidden`, `none` |
 | `Grant.BuiltInControls` | — | `block` (alone), `mfa`, `compliantDevice`, `domainJoinedDevice`, `approvedApplication`, `compliantApplication`, `passwordChange` |
+| `Grant.AuthenticationStrength` | `{Strength:<Name>}` (see `Get-NSPConditionalAccessStrengthCatalog`; today `TapOnly`) | Not with `mfa` or `block`. `BuiltInControls` may then be empty. |
 
 Group slots in use: `EnableMFA`, `RestrictExternal`, `MFACatchAll`, `ExternalRegistration`. A
 slot binds to one or more object IDs in the tenant profile: the synced group, plus the
@@ -58,6 +60,27 @@ A reference that cannot be resolved for a tenant stops resolution with an error.
 dropped. The one deliberate exception is `{TravelGroups:...}`: it may resolve to nothing (a tenant
 with no travel yet), in which case the field is left out. It must still have been computed by the
 planner, or resolution throws.
+
+## Name matching
+
+`LegacyNames` compare by **name key**: lowercase, without leading `NSP -` or `Pre -`, without
+parenthetical notes, and with `&` read as `and`. So `NSP - Admin - MFA Policy (Exempt Admin)`
+matches the legacy name `Admin - MFA Policy`. Add an older NSP name when a client tenant shows one
+the key does not cover (as with `Allow Access - ONLY USA` for `NSP-BASE-GEO-01`).
+
+## Options and authentication strengths
+
+A definition with `Option = '<Name>=<Value>'` is one of several alternatives. Only the one the
+tenant profile chooses is planned (`Set-NSPConditionalAccessTenantOption`; the table and defaults
+are in `Get-NSPConditionalAccessOption`). Today: `Registration` chooses between
+`NSP-BASE-REG-01` (`TrustedLocations`, the default), `NSP-BASE-REG-02` (`TapOutsideTrusted`),
+and `NSP-BASE-REG-03` (`TapEverywhere`).
+
+`{Strength:<Name>}` binds to a custom authentication strength through the profile's
+`AuthenticationStrengths`. The catalog defines its allowed combinations. The planner binds an
+existing custom strength with exactly those combinations, or creates one. A definition new with
+the module (no legacy file) starts its `Notes` with `New with the module`, which the parity
+test reads.
 
 ## Travel references
 

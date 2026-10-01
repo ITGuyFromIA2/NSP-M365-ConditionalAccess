@@ -75,6 +75,12 @@ function Resolve-NSPConditionalAccessReference {
             if (-not $id) { throw "$Context : {Country:$Name} ($iso) has no country named location bound in the tenant profile." }
             $id
         }
+        'Strength' {
+            $strengths = Get-NSPConditionalAccessMapValue $TenantProfile 'AuthenticationStrengths'
+            $id = Get-NSPConditionalAccessMapValue $strengths $Name
+            if (-not $id) { throw "$Context : {Strength:$Name} has no authentication strength bound in the tenant profile." }
+            $id
+        }
         default { throw "$Context : unknown reference kind '$Kind'." }
     }
 }

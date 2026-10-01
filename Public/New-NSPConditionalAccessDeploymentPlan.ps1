@@ -11,6 +11,12 @@ function New-NSPConditionalAccessDeploymentPlan {
             needs. In a hybrid tenant, the on-premises group (synced later) and a cloud-only
             '<name>_azure' companion that policies can use right away; in a cloud tenant, one cloud group.
           - CreateNamedLocation for a missing country location.
+          - CreateAuthenticationStrength, or BindAuthenticationStrength when a custom strength with
+            the same allowed combinations exists, for an unbound {Strength:Name}.
+
+        Definitions the tenant's options do not select (Option, see Set-NSPConditionalAccessTenantOption)
+        are left out. One this tool owns shows as Deselected, to turn off with a Disabled promotion
+        once its replacement is On.
 
         Then one item per definition:
           - BlockedPrerequisite: needs something the tool cannot create (an application).
@@ -49,7 +55,15 @@ function New-NSPConditionalAccessDeploymentPlan {
 
     if ($Inventory -is [string]) { $Inventory = Get-Content -LiteralPath $Inventory -Raw | ConvertFrom-Json }
     if ($TenantProfile -is [string]) { $TenantProfile = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json }
-    if (-not $Definition) { $Definition = @(Get-NSPConditionalAccessDefinition) + @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $TenantProfile) }
+    # Definitions the tenant's options do not select (Option = 'Registration=...') are left out; one
+    # this tool already owns is listed as Deselected, to be turned off once its replacement is On.
+    $deselected = @()
+    if (-not $Definition) {
+        $shipped = @(Get-NSPConditionalAccessDefinition)
+        $Definition = @($shipped | Where-Object { Test-NSPConditionalAccessDefinitionSelected -Definition $_ -TenantProfile $TenantProfile }) +
+            @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $TenantProfile)
+        $deselected = @($shipped | Where-Object { -not (Test-NSPConditionalAccessDefinitionSelected -Definition $_ -TenantProfile $TenantProfile) })
+    }
     function Get-Value { param($Object, [string]$Key) Get-NSPConditionalAccessMapValue $Object $Key }
     function Get-List { param($Object, [string]$Key) @(Get-NSPConditionalAccessMapValue $Object $Key | Where-Object { $null -ne $_ }) }
 
@@ -133,7 +147,8 @@ function New-NSPConditionalAccessDeploymentPlan {
     $items = [System.Collections.Generic.List[object]]::new()
     function ConvertTo-PlanItem {
         param([string]$ItemId, [string]$Kind, [string]$Action, [hashtable]$Extra = @{})
-        $actionable = $Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation', 'Retire', 'BindSyncedGroup', 'DeleteNamedLocation'
+        $actionable = $Action -in 'Create', 'UpdateInPlace', 'AdoptOrReview', 'Drifted', 'CreateGroup', 'CreateOnPremGroup', 'CreateNamedLocation', 'Retire', 'BindSyncedGroup', 'DeleteNamedLocation',
+            'CreateAuthenticationStrength', 'BindAuthenticationStrength'
         $item = [ordered]@{
             ItemId = $ItemId
             Kind = $Kind
@@ -231,6 +246,34 @@ function New-NSPConditionalAccessDeploymentPlan {
         $id
     }
 
+    function Get-StrengthPrerequisite {
+        # A custom strength with exactly the catalog's combinations is bound; otherwise one is created.
+        param([string]$Name)
+        $spec = (Get-NSPConditionalAccessStrengthCatalog)[$Name]
+        $wanted = (@($spec.AllowedCombinations) | Sort-Object) -join ','
+        $existing = @(Get-List $Inventory 'AuthenticationStrengths' | Where-Object { ((@(Get-List $_ 'allowedCombinations') | Sort-Object) -join ',') -eq $wanted })
+        if ($existing.Count -ge 1) {
+            $id = "bindstrength:$Name"
+            if (-not $prerequisites.Contains($id)) {
+                $prerequisites[$id] = ConvertTo-PlanItem $id 'Prerequisite' 'BindAuthenticationStrength' @{
+                    DisplayName = Get-Value $existing[0] 'displayName'
+                    DesiredBody = [ordered]@{ bindKind = 'Strength'; key = $Name; strengthId = Get-Value $existing[0] 'id'; label = Get-Value $existing[0] 'displayName'; allowedCombinations = @($spec.AllowedCombinations) }
+                    Reason = "The custom authentication strength '$(Get-Value $existing[0] 'displayName')' already allows exactly $wanted. Binding it as $Name creates nothing.$(if ($existing.Count -gt 1) { " $($existing.Count) strengths match; the first was chosen." })"
+                }
+            }
+            return $id
+        }
+        $id = "strength:$Name"
+        if (-not $prerequisites.Contains($id)) {
+            $prerequisites[$id] = ConvertTo-PlanItem $id 'Prerequisite' 'CreateAuthenticationStrength' @{
+                DisplayName = $spec.DisplayName
+                DesiredBody = [ordered]@{ displayName = $spec.DisplayName; description = $spec.Description; allowedCombinations = @($spec.AllowedCombinations) }
+                Reason = "No custom authentication strength allows exactly $wanted. Creates '$($spec.DisplayName)'; it changes nothing until a policy uses it."
+            }
+        }
+        $id
+    }
+
     # A bound slot or travel entry that still has only its cloud-only companion.
     if ($hybrid) {
         $slotNames = if ($groups -is [System.Collections.IDictionary]) { @($groups.Keys) } else { @($groups.PSObject.Properties.Name) }
@@ -275,6 +318,9 @@ function New-NSPConditionalAccessDeploymentPlan {
                     if (-not $travel) { $blocked.Add("{TravelGroup:$($reference.Name)} has no travel entry in the tenant profile") }
                     elseif (-not $travel.Ids.Count) { $missing.Add(@{ Kind = 'TravelGroup'; Name = $reference.Name }) }
                 }
+                'Strength' {
+                    if (-not (Get-Value (Get-Value $TenantProfile 'AuthenticationStrengths') $reference.Name)) { $missing.Add(@{ Kind = 'Strength'; Name = $reference.Name }) }
+                }
                 'TravelGroups' {
                     # The session policy needs at least one travel group to exist.
                     if ($reference.Name -eq 'Active' -and -not $activeTravelIds.Count) {
@@ -294,6 +340,7 @@ function New-NSPConditionalAccessDeploymentPlan {
                     switch ($need.Kind) {
                         'Group' { Get-GroupPrerequisite $need.Name }
                         'TravelGroup' { Get-GroupPrerequisite -Slot $need.Name -Prefix 'travelgroup' -Name $travelByKey[$need.Name].DefaultName }
+                        'Strength' { Get-StrengthPrerequisite $need.Name }
                         default { Get-CountryPrerequisite $need.Name }
                     }
                 } | Select-Object -Unique)
@@ -456,6 +503,21 @@ function New-NSPConditionalAccessDeploymentPlan {
 
     foreach ($item in $prerequisites.Values) { $items.Add($item) }
     foreach ($def in $Definition) { $items.Add($policyItems[$def['Id']]) }
+    foreach ($def in $deselected) {
+        $record = $ownership[$def['Id']]
+        $live = if ($record) { $liveById[[string]$record.ObjectId] } else { $null }
+        if (-not $live) { continue }
+        $name = ([string]$def['Option'] -split '=', 2)[0]
+        $chosen = Get-Value (Get-Value $TenantProfile 'Options') $name
+        if (-not $chosen) { $chosen = (Get-NSPConditionalAccessOption)[$name].Default }
+        $replacement = @($Definition | Where-Object { $_['Option'] -like "$name=*" } | ForEach-Object { $_['Id'] })
+        $state = if ($live.State -eq 'disabled') { 'It is already off.' } else { "Once $($replacement -join ', ') is On, turn this one off: New-NSPConditionalAccessPromotionPlan -TargetState Disabled -DefinitionId $($def['Id'])." }
+        $items.Add((ConvertTo-PlanItem $def['Id'] 'Policy' 'Deselected' @{
+                    DefinitionId = $def['Id']; DisplayName = $live.DisplayName; Confidence = 'Owned'
+                    LiveObjectId = $live.Id; LiveDisplayName = $live.DisplayName; LiveState = $live.State; LiveHash = $live.Hash
+                    Reason = "Not used with $name = $chosen. $state"
+                }))
+    }
     foreach ($item in @($retireItems)) { $items.Add($item) }
 
     $findings = @(Test-NSPConditionalAccessTenant -Inventory $Inventory -TenantProfile $TenantProfile)

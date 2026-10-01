@@ -1,23 +1,29 @@
 function Write-NSPConditionalAccessProfileBinding {
     <#
     .SYNOPSIS
-        Binds a newly created group or named location into the tenant profile.
+        Binds a newly created group, named location, or authentication strength into the tenant profile.
     .DESCRIPTION
         Group: appends the object ID and label to the slot and clears Missing (existing bindings,
         such as a synced group, are kept). Country: sets NamedLocations.Countries.<ISO> and removes
-        it from MissingCountries. The profile is rewritten atomically.
+        it from MissingCountries. Strength: sets AuthenticationStrengths.<Name>. The profile is
+        rewritten atomically.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ProfilePath,
-        [Parameter(Mandatory)][ValidateSet('Group', 'TravelGroup', 'Country')][string]$Kind,
+        [Parameter(Mandatory)][ValidateSet('Group', 'TravelGroup', 'Country', 'Strength')][string]$Kind,
         [Parameter(Mandatory)][string]$Key,
         [Parameter(Mandatory)][string]$ObjectId,
         [string]$Label
     )
 
     $tenantProfile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
-    if ($Kind -eq 'TravelGroup') {
+    if ($Kind -eq 'Strength') {
+        if (-not $tenantProfile.PSObject.Properties['AuthenticationStrengths'] -or -not $tenantProfile.AuthenticationStrengths) {
+            $tenantProfile | Add-Member -NotePropertyName AuthenticationStrengths -NotePropertyValue ([pscustomobject]@{}) -Force
+        }
+        $tenantProfile.AuthenticationStrengths | Add-Member -NotePropertyName $Key -NotePropertyValue $ObjectId -Force
+    } elseif ($Kind -eq 'TravelGroup') {
         $entry = $tenantProfile.Travel.Entries.$Key
         if (-not $entry) { throw "The tenant profile has no travel entry '$Key'." }
         if ($ObjectId -notin @($entry.Ids)) {

@@ -18,7 +18,7 @@ function Get-NSPConditionalAccessDefinitionSchema {
 
     @{
         TopLevelKeys = @(
-            'Id', 'Name', 'Version', 'Description', 'Notes', 'LegacyNames', 'DefaultState', 'RequireBreakGlassExclusion',
+            'Id', 'Name', 'Version', 'Description', 'Notes', 'LegacyNames', 'DefaultState', 'RequireBreakGlassExclusion', 'Option',
             'Users', 'Applications', 'Platforms', 'Locations', 'ClientAppTypes', 'SignInRiskLevels',
             'Grant', 'Session', 'SourcePath'
         )
@@ -27,7 +27,7 @@ function Get-NSPConditionalAccessDefinitionSchema {
             Applications = @('Include', 'Exclude', 'UserActions')
             Platforms = @('Include', 'Exclude')
             Locations = @('Include', 'Exclude')
-            Grant = @('Operator', 'BuiltInControls')
+            Grant = @('Operator', 'BuiltInControls', 'AuthenticationStrength')
             Session = @('SignInFrequency')
         }
         Lists = @(
@@ -55,7 +55,7 @@ function Get-NSPConditionalAccessDefinitionSchema {
         GrantOperators = @('AND', 'OR')
         BuiltInControls = @('block', 'mfa', 'compliantDevice', 'domainJoinedDevice', 'approvedApplication', 'compliantApplication', 'passwordChange')
         SignInFrequencyTypes = @('hours', 'days')
-        ReferencePattern = '^\{(?<kind>BreakGlass|ServiceAccounts|Group|TravelGroups|TravelGroup|Role|App|Location|Country)(:(?<name>[^{}]+))?\}$'
+        ReferencePattern = '^\{(?<kind>BreakGlass|ServiceAccounts|Group|TravelGroups|TravelGroup|Role|App|Location|Country|Strength)(:(?<name>[^{}]+))?\}$'
         IdPattern = '^NSP-[A-Z0-9]+-[A-Z0-9]+-\d{2}$'
     }
 }

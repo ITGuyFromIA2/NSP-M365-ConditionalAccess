@@ -24,4 +24,6 @@ function Get-NSPConditionalAccessDefinitionReference {
             }
         }
     }
+    $strength = if ($Definition['Grant'] -is [System.Collections.IDictionary]) { $Definition['Grant']['AuthenticationStrength'] } else { $null }
+    if ($strength -and $strength -cmatch $schema.ReferencePattern) { [pscustomobject]@{ Kind = $Matches['kind']; Name = $Matches['name'] } }
 }

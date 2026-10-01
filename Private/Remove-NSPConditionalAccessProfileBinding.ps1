@@ -2,18 +2,23 @@ function Remove-NSPConditionalAccessProfileBinding {
     <#
     .SYNOPSIS
         Undo of Write-NSPConditionalAccessProfileBinding: removes one object ID from a group slot,
-        travel entry, or country binding. The profile is rewritten atomically.
+        travel entry, country, or authentication strength binding. The profile is rewritten atomically.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)][string]$ProfilePath,
-        [Parameter(Mandatory)][ValidateSet('Group', 'TravelGroup', 'Country')][string]$Kind,
+        [Parameter(Mandatory)][ValidateSet('Group', 'TravelGroup', 'Country', 'Strength')][string]$Kind,
         [Parameter(Mandatory)][string]$Key,
         [Parameter(Mandatory)][string]$ObjectId
     )
 
     $tenantProfile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
-    if ($Kind -eq 'Country') {
+    if ($Kind -eq 'Strength') {
+        $strengths = $tenantProfile.PSObject.Properties['AuthenticationStrengths']
+        if ($strengths -and $strengths.Value -and $strengths.Value.PSObject.Properties[$Key] -and $strengths.Value.$Key -eq $ObjectId) {
+            $strengths.Value.PSObject.Properties.Remove($Key)
+        }
+    } elseif ($Kind -eq 'Country') {
         $countries = $tenantProfile.NamedLocations.Countries
         if ($countries.PSObject.Properties[$Key] -and $countries.$Key -eq $ObjectId) {
             $countries.PSObject.Properties.Remove($Key)

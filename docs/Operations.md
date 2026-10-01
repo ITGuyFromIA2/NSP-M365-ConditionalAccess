@@ -26,6 +26,7 @@ $profilePath = '.\Config\Local\TenantProfiles\<tenant id>.json'
 - [Deploy policies](#deploy-policies)
 - [Hybrid groups: create, sync, bind](#hybrid-groups-create-sync-bind)
 - [Enforce (report-only to On)](#enforce-report-only-to-on)
+- [Security-info registration (TAP)](#security-info-registration-tap)
 - [Travel](#travel)
 - [Coverage (MFACatchAll)](#coverage-mfacatchall)
 - [Scheduled coverage](#scheduled-coverage)
@@ -56,8 +57,15 @@ Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $profilePat
 
 The profile builder never picks breakglass for you. It lists every account excluded by existing
 policies, the directory-sync accounts, and any breakglass-named users, and asks about each one.
-`LockoutRisk` in the preflight means an enabled block policy doesn't exclude breakglass: fixing
-that is the first deployment.
+`LockoutRisk` in the preflight means an enabled block policy reaches breakglass and doesn't
+exclude it: fixing that is the first deployment. A policy scoped to groups counts only if breakglass
+is a member (the inventory records breakglass memberships).
+
+**A tenant set up before this tool** (older NSP naming, its own group names, per-country travel
+policies): the profile builder proposes each slot's group from the policy that uses it, and the plan
+matches older names such as `NSP - Admin - MFA Policy (Exempt Admin)`. Import the travel policies
+before the first plan (see [Travel](#travel)), so `NSP-BASE-GEO-01` keeps excluding their groups.
+When adopting a block policy, the plan names every exclusion it would remove: read that first.
 
 Re-run registration with `-Execute` whenever the module's permission list grows. It only adds
 consent, never removes it. The operator scopes grew on 2026-09-25 (`AuditLog.Read.All`).
@@ -88,6 +96,7 @@ What the actions mean:
 | `NoChange` | Nothing to do. |
 | `PendingPrerequisite` / `BlockedPrerequisite` | Waits on items in this plan, or on something the tool can't create (an app such as Apple Business Manager). |
 | `Conflict` | Several live policies fit. Resolve by hand, then re-plan. |
+| `Deselected` | An owned policy the tenant's options no longer select (for example REG-01 after switching to TAP). Turn it off with a Disabled promotion once its replacement is On. |
 
 A failed run stops at the failing stage. Fix the cause and run `Invoke-...DeploymentRun -Run
 $run.Path -Execute` again: it resumes there and never duplicates a create.
@@ -126,7 +135,35 @@ the policy were On (for example, no breakglass exclusion on a block policy) bloc
 - missing sign-in data.
 
 To go back: `New-NSPConditionalAccessPromotionPlan ... -TargetState ReportOnly`, or undo the
-promotion run.
+promotion run. `-TargetState Disabled` turns a policy off (no gates), for a `Deselected` one.
+
+## Security-info registration (TAP)
+
+How registering MFA methods is protected is a per-tenant choice:
+
+| `-Registration` | Policy | Effect |
+|---|---|---|
+| `TrustedLocations` (default) | `NSP-BASE-REG-01` | MFA to register outside trusted locations, unless in ExternalRegistration. |
+| `TapOutsideTrusted` | `NSP-BASE-REG-02` | A Temporary Access Pass to register outside trusted locations. |
+| `TapEverywhere` | `NSP-BASE-REG-03` | A Temporary Access Pass to register anywhere (no static office IP). Users adding a new phone need one too. |
+
+```powershell
+Set-NSPConditionalAccessTenantOption -TenantProfile $profilePath -Registration TapOutsideTrusted
+$inventory = Get-NSPConditionalAccessInventory -Save       # reads the TAP method settings
+Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $profilePath | Format-Table -Wrap
+```
+
+1. **Preflight.** `TapMethodDisabled` (an error) means the Temporary Access Pass method is off:
+   enable it under Entra > Authentication methods. `TapOneTimeOnly` means multi-use passes can't
+   be issued, and `TapNotForAllUsers` means the method targets only some groups. The tool only
+   checks these settings; it never changes them.
+2. **Plan.** `strength:TapOnly` creates the TAP-only authentication strength (`NSP Temporary Access
+   Pass only`), or `bindstrength:TapOnly` binds an existing custom strength with the same two
+   combinations. The registration policy waits for it. Run it, then plan again: the policy is created
+   in report-only.
+3. **Promote** it like any other. Promotion is blocked while the TAP method is off.
+4. If REG-01 was already owned, it shows `Deselected`. Once the TAP policy is On:
+   `New-NSPConditionalAccessPromotionPlan ... -TargetState Disabled -DefinitionId NSP-BASE-REG-01`.
 
 ## Travel
 
@@ -157,6 +194,21 @@ Retiring runs in the reverse order. A trip retires after its end date; a country
    (`RetirePending`). Approve and run GEO-01.
 2. Plan again: `retire:...` is now `Retire`. Approve and run. It deletes the travel policy and
    removes the entry. Delete the group yourself when it is no longer needed.
+
+**Existing per-country policies** (one block policy per country for one group, allowing the home
+country and that country, plus a shared MFA-and-session policy): import them instead of adding entries.
+
+```powershell
+Import-NSPConditionalAccessTravel -Inventory $inventory -TenantProfile $profilePath -WhatIf | Format-Table Result, Policy, Key, Group, Notes -Wrap
+Import-NSPConditionalAccessTravel -Inventory $inventory -TenantProfile $profilePath
+```
+
+Each imported policy becomes an entry bound to its group, and the plan adopts it (`AdoptOrReview`,
+confidence `Imported`) as `NSP-TRAVEL-<ISO>-01`. An enabled imported policy already restricts its
+group, so an adopted `NSP-BASE-GEO-01` keeps that group excluded. The import reports, and leaves
+alone, policies that don't fit (no location excluded, several countries, a group already used),
+groups named like travel groups that no policy uses, and groups the home-country block fails to
+exclude.
 
 Keep each traveler in **one** travel group. Travel policies stack, so someone in two is blocked
 everywhere. Check with `Test-NSPConditionalAccessTravelOverlap -TenantProfile $profilePath`.

@@ -11,6 +11,8 @@ function New-NSPConditionalAccessUndoPlan {
           - created group        -> UndoCreateGroup: delete it (only when no policy uses it), unbind it;
           - created location     -> UndoCreateNamedLocation: delete it (only when unreferenced), unbind it;
           - bound synced group   -> UndoBind: unbind it (the group itself is on-premises and stays);
+          - created strength     -> UndoCreateAuthenticationStrength: delete it (only when unused), unbind it;
+          - bound strength       -> UndoBind: unbind it (the strength existed before and stays);
           - deleted location     -> UndoDeleteNamedLocation: recreate it from its recorded content;
           - coverage adds        -> remove the user again, only when this run added them.
         Every undo re-checks the tenant first. A policy changed since the run is refused, so undo
@@ -111,6 +113,25 @@ function New-NSPConditionalAccessUndoPlan {
                 $base.Action = 'UndoCreateNamedLocation'; $base.Kind = 'Prerequisite'
                 $base.DesiredBody = [ordered]@{ id = $item.ObjectId; bindKind = $binding[0]; key = $binding[1] }
                 $base.Reason = 'Deletes the named location this run created and unbinds it, only if no policy uses it by then.'
+            }
+            'CreateAuthenticationStrength' {
+                if (-not $completed -or -not $item.ObjectId) { $base.Reason = 'The authentication strength was not created.'; break }
+                $base.Kind = 'Prerequisite'
+                $base.DesiredBody = [ordered]@{ id = $item.ObjectId; bindKind = 'Strength'; key = ($item.ItemId -split ':', 2)[1] }
+                if ($item.PSObject.Properties['Reused'] -and $item.Reused) {
+                    # It existed before the run (found at run time): only the binding is this run's.
+                    $base.Action = 'UndoBind'
+                    $base.Reason = 'Unbinds the authentication strength from the tenant profile. It existed before the run and stays.'
+                } else {
+                    $base.Action = 'UndoCreateAuthenticationStrength'
+                    $base.Reason = 'Deletes the authentication strength this run created and unbinds it, only if no policy uses it by then.'
+                }
+            }
+            'BindAuthenticationStrength' {
+                if (-not $completed) { $base.Reason = 'The binding did not complete.'; break }
+                $base.Action = 'UndoBind'; $base.Kind = 'Prerequisite'
+                $base.DesiredBody = [ordered]@{ id = Get-Value $item.DesiredBody 'strengthId'; bindKind = 'Strength'; key = Get-Value $item.DesiredBody 'key' }
+                $base.Reason = 'Unbinds the authentication strength from the tenant profile. The strength itself existed before and stays.'
             }
             'BindSyncedGroup' {
                 if (-not $completed) { $base.Reason = 'The binding did not complete.'; break }

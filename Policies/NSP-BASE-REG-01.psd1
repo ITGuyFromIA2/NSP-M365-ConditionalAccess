@@ -6,6 +6,7 @@
     Notes = 'Converted from Legacy/Policies/BASE_RegisterSecurityInfo_OnlyTrusted.ps1.'
     LegacyNames = @('Register Security Information - ONLY trusted locations')
     DefaultState = 'reportOnly'
+    Option = 'Registration=TrustedLocations'
 
     Users = @{
         IncludeUsers = @('All')

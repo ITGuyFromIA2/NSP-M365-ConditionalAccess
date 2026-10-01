@@ -10,7 +10,8 @@ function Test-NSPConditionalAccessDefinition {
         Checks: known keys only; Id format and file name; name, version, and default state;
         exact Graph values for closed sets; each reference in a field that accepts it; at least one
         user and application target; user actions and applications not mixed; a grant or
-        session control; block used alone; and the breakglass exclusion wherever
+        session control; block used alone; an authentication strength from the catalog and not
+        combined with mfa or block; a known Option; and the breakglass exclusion wherever
         RequireBreakGlassExclusion is not explicitly $false. When several definitions are
         piped, duplicate Ids are also reported.
     .EXAMPLE
@@ -67,6 +68,13 @@ function Test-NSPConditionalAccessDefinition {
         if (-not ($d['Version'] -is [int] -and $d['Version'] -ge 1)) { ConvertTo-Finding $d Error Version 'Version must be a whole number of at least 1.' }
         if ($d.Contains('LegacyNames') -and @($d['LegacyNames'] | Where-Object { $_ -isnot [string] -or -not $_.Trim() }).Count) {
             ConvertTo-Finding $d Error LegacyNames 'LegacyNames must be a list of non-empty display names.'
+        }
+        if ($d.Contains('Option')) {
+            $optionName, $optionValue = ([string]$d['Option']) -split '=', 2
+            $option = (Get-NSPConditionalAccessOption)[$optionName]
+            if (-not $option -or $optionValue -cnotin $option.Values) {
+                ConvertTo-Finding $d Error Option "Option must be '<Name>=<Value>' for a known tenant option ($(@((Get-NSPConditionalAccessOption).Keys) -join ', '))."
+            }
         }
         if ($d['DefaultState'] -cnotin @($schema.States.Keys)) {
             ConvertTo-Finding $d Error DefaultState "DefaultState must be one of: $(@($schema.States.Keys) -join ', ')."
@@ -130,7 +138,18 @@ function Test-NSPConditionalAccessDefinition {
         if ($grant -is [System.Collections.IDictionary]) {
             if ($grant['Operator'] -cnotin $schema.GrantOperators) { ConvertTo-Finding $d Error GrantOperator "Grant.Operator must be AND or OR." }
             $controls = @($grant['BuiltInControls'] | Where-Object { $null -ne $_ })
-            if ($controls.Count -eq 0) { ConvertTo-Finding $d Error GrantControls 'Grant.BuiltInControls is empty.' }
+            $strength = $grant['AuthenticationStrength']
+            if ($strength) {
+                if (-not ($strength -is [string] -and $strength -cmatch '^\{Strength:(?<name>[^{}]+)\}$')) {
+                    ConvertTo-Finding $d Error AuthenticationStrength 'Grant.AuthenticationStrength must be a {Strength:Name} reference.'
+                } elseif (-not (Get-NSPConditionalAccessStrengthCatalog).ContainsKey($Matches['name'])) {
+                    ConvertTo-Finding $d Error AuthenticationStrength "Grant.AuthenticationStrength: no strength '$($Matches['name'])' in the catalog ($(@((Get-NSPConditionalAccessStrengthCatalog).Keys) -join ', '))."
+                }
+                if ($controls -ccontains 'mfa' -or $controls -ccontains 'block') {
+                    ConvertTo-Finding $d Error AuthenticationStrength "Grant.AuthenticationStrength cannot be combined with 'mfa' or 'block'."
+                }
+            }
+            if ($controls.Count -eq 0 -and -not $strength) { ConvertTo-Finding $d Error GrantControls 'Grant.BuiltInControls is empty and there is no AuthenticationStrength.' }
             foreach ($control in $controls) {
                 if ($control -cnotin $schema.BuiltInControls) { ConvertTo-Finding $d Error GrantControls "Grant control '$control' is not one of: $($schema.BuiltInControls -join ', ')." }
             }

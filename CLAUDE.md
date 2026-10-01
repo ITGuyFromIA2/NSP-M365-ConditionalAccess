@@ -42,6 +42,9 @@ runbook. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model
 - Inside `switch`, `$_` is the switch value; capture the pipeline item first.
 - Variable names are case-insensitive (`$home` is `$HOME`, `$definition` is `$Definition`).
 - Scriptblocks stored and run later (dashboard actions) see module functions, not nested helpers.
+- In a `SupportsShouldProcess` function, `ForEach-Object <MemberName>` honors `-WhatIf` and returns
+  nothing. Use `ForEach-Object { $_.Name }` there.
+- `R` is an alias for `Invoke-History`: don't name a helper `R` (or any other built-in alias).
 
 ## Testing
 

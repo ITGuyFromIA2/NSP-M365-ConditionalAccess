@@ -6,8 +6,9 @@ locations) to real object IDs. Every tenant change goes through the same staged 
 NSP.M365.IntuneApps: discover, plan, approve, run one item at a time, and record.
 
 It covers the baseline policies, adopting and renaming existing policies, promotion from
-report-only to On, TravelMFA (per-country and per-trip exceptions), MFACatchAll coverage
-(interactive or scheduled, cloud and AD), and undo.
+report-only to On, TravelMFA (per-country and per-trip exceptions, and importing a tenant's existing
+per-country policies), TAP-only security-info registration, MFACatchAll coverage (interactive or
+scheduled, cloud and AD), and undo.
 
 **Status.** Discovery, planning, and policy create/adopt ran against the dev tenant. Promotion,
 travel, coverage, undo, cleanup, and the dashboard pass offline tests but have not run in a tenant
@@ -64,6 +65,7 @@ see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 | | `Start-NSPConditionalAccess` | The dashboard. |
 | Discover | `Get-NSPConditionalAccessInventory` | Read-only snapshot (`-Save`). |
 | | `New-NSPConditionalAccessTenantProfile` | Build the tenant profile from a snapshot (`-Interactive`). |
+| | `Set-NSPConditionalAccessTenantOption` | Choose between alternative definitions (`-Registration TrustedLocations\|TapOutsideTrusted\|TapEverywhere`). |
 | | `Test-NSPConditionalAccessTenant` | Offline preflight: lockout risk, breakglass, service accounts, orphans. |
 | | `Test-NSPConditionalAccessBackendParity` | Read-only: REST and the Graph cmdlets see the same policies. |
 | | `ConvertTo-NSPConditionalAccessSanitizedInventory` | Turn a snapshot into a test fixture with every identifier replaced. |
@@ -74,8 +76,9 @@ see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 | | `New-NSPConditionalAccessDeploymentRun`, `Invoke-NSPConditionalAccessDeploymentRun`, `Get-NSPConditionalAccessRunSummary` | Journal, preview, execute (resumable). |
 | | `New-NSPConditionalAccessUndoPlan` | Reverse a run as a reviewed plan. |
 | Enforce | `Get-NSPConditionalAccessReportOnlyImpact` | What report-only policies would have done, from sign-in logs. |
-| | `New-NSPConditionalAccessPromotionPlan` | Gated report-only → On (or back). |
+| | `New-NSPConditionalAccessPromotionPlan` | Gated report-only → On, back to report-only, or `-TargetState Disabled`. |
 | Travel | `Add-`, `Get-`, `Remove-NSPConditionalAccessTravel` | Country and trip entries in the profile. |
+| | `Import-NSPConditionalAccessTravel` | Turn a tenant's existing per-country travel policies into entries the plan adopts. |
 | | `Test-NSPConditionalAccessTravelOverlap` | Travelers in more than one travel group. |
 | Coverage | `Get-NSPConditionalAccessCoverage`, `New-NSPConditionalAccessCoveragePlan` | Uncovered users; one reviewed add per user, behind rails. |
 | | `Set-NSPConditionalAccessCoverageSetting` | Exempt group, guests, rails, scheduled switch, report e-mail. |

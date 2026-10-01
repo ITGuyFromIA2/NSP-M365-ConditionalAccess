@@ -55,9 +55,18 @@ Describe 'Canonical policy form' {
         $withStrength.conditions = $script:live.conditions.Clone()
         $withStrength.conditions.devices = @{ deviceFilter = @{ mode = 'include'; rule = 'device.isCompliant -eq True' } }
         $canonical = Get-Canonical $withStrength
-        $canonical.Contains('unsupported.grantControls.authenticationStrength') | Should -BeTrue
+        $canonical['grant.authenticationStrength'] | Should -Be 'phishing-resistant'
         $canonical.Contains('unsupported.conditions.devices') | Should -BeTrue
         Get-Hash $withStrength | Should -Not -Be (Get-Hash $script:resolved)
+    }
+
+    It 'compares an authentication strength by ID, whether Graph returned the whole object or a body sent only the id' {
+        $live = $script:live.Clone()
+        $live.grantControls = @{ operator = 'OR'; builtInControls = @(); authenticationStrength = @{ id = 'tap-1'; displayName = 'TAP only'; allowedCombinations = @('temporaryAccessPassOneTime'); policyType = 'custom' } }
+        $body = $script:live.Clone()
+        $body.grantControls = [ordered]@{ operator = 'OR'; builtInControls = @(); authenticationStrength = [ordered]@{ id = 'tap-1' } }
+        Get-Hash $live | Should -Be (Get-Hash $body)
+        (Get-Canonical $body)['grant.operator'] | Should -Be 'OR'
     }
 
     It 'treats a disabled or non-default sign-in frequency correctly' {

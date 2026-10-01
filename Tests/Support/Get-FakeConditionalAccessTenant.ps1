@@ -1,5 +1,5 @@
-# In-memory tenant for the Fake transport: Conditional Access policies, named locations, and
-# groups, seeded from an inventory. PATCH replaces each top-level property it names, and a
+# In-memory tenant for the Fake transport: Conditional Access policies, named locations, groups,
+# and custom authentication strengths, seeded from an inventory. PATCH replaces each top-level property it names, and a
 # null value removes it. A test can inject a failure: $state.FailNext = @{ Method = 'GET'; Match = 'policies/'; Times = 1 }.
 function Get-FakeConditionalAccessTenant {
     param([Parameter(Mandatory)]$Inventory)
@@ -11,6 +11,7 @@ function Get-FakeConditionalAccessTenant {
         Policies = [ordered]@{}
         Groups = [ordered]@{}
         Locations = [ordered]@{}
+        Strengths = [ordered]@{}
         Writes = [System.Collections.Generic.List[string]]::new()
         # Each write body as the real transport serializes it, so tests can check the wire shape.
         Bodies = [System.Collections.Generic.List[string]]::new()
@@ -23,6 +24,7 @@ function Get-FakeConditionalAccessTenant {
     foreach ($p in @($Inventory.Policies)) { $h = & $toStore $p; $state.Policies[$h.id] = $h }
     foreach ($g in @($Inventory.Groups)) { $h = & $toStore $g; $state.Groups[$h.id] = $h }
     foreach ($l in @($Inventory.NamedLocations)) { $h = & $toStore $l; $state.Locations[$h.id] = $h }
+    foreach ($s in @($Inventory.AuthenticationStrengths | Where-Object { $_ })) { $h = & $toStore $s; $state.Strengths[$h.id] = $h }
 
     $responder = {
         param($Method, $Uri, $Body)
@@ -40,6 +42,7 @@ function Get-FakeConditionalAccessTenant {
             '^identity/conditionalAccess/policies(/(?<id>.+))?$' { $store = $state.Policies; $collection = 'policies' }
             '^identity/conditionalAccess/namedLocations(/(?<id>.+))?$' { $store = $state.Locations; $collection = 'namedLocations' }
             '^groups(/(?<id>.+))?$' { $store = $state.Groups; $collection = 'groups' }
+            '^policies/authenticationStrengthPolicies(/(?<id>.+))?$' { $store = $state.Strengths; $collection = 'authenticationStrengthPolicies' }
         }
         if ($null -eq $store) { throw "Fake tenant cannot handle $Method $path" }
         $id = $Matches['id']
@@ -66,6 +69,7 @@ function Get-FakeConditionalAccessTenant {
                 $item = & $toStore $Body
                 $item['id'] = $newId
                 if ($collection -eq 'policies') { $item['createdDateTime'] = (Get-Date).ToString('o') }
+                if ($collection -eq 'authenticationStrengthPolicies') { $item['policyType'] = 'custom' }
                 $store[$newId] = $item
                 if ($state.AfterWrite) { & $state.AfterWrite $collection $store[$newId] }
                 return (& $toStore $item)

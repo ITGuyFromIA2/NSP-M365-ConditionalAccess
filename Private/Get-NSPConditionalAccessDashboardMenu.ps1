@@ -80,6 +80,21 @@ function Get-NSPConditionalAccessDashboardMenu {
                             Write-NSPConsoleLine ("  {0,-22} {1}" -f $slot.Name, $(if ($slot.Value.Missing) { "missing (planned: $($slot.Value.DefaultName))" } else { @($slot.Value.Labels) -join ', ' }))
                         }
                         Write-NSPConsoleLine "Home country: $($p.HomeCountry); hybrid: $($p.Hybrid)"
+                        $registration = if ($p.PSObject.Properties['Options'] -and $p.Options.Registration) { $p.Options.Registration } else { 'TrustedLocations (default)' }
+                        Write-NSPConsoleLine "Registration protection: $registration"
+                    }
+                }
+                @{ Id = 'Registration'; Label = 'Choose how security-info registration is protected (trusted locations or TAP)'; Action = {
+                        param($s)
+                        Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                        $mode = Read-NSPChoice -Prompt 'Registration' -Choices @(
+                            [pscustomobject]@{ Label = 'TrustedLocations: MFA to register outside trusted locations (NSP-BASE-REG-01)'; Value = 'TrustedLocations' }
+                            [pscustomobject]@{ Label = 'TapOutsideTrusted: a Temporary Access Pass to register outside trusted locations (NSP-BASE-REG-02)'; Value = 'TapOutsideTrusted' }
+                            [pscustomobject]@{ Label = 'TapEverywhere: a Temporary Access Pass to register anywhere, no static office IP (NSP-BASE-REG-03)'; Value = 'TapEverywhere' }
+                        )
+                        if (-not $mode) { return }
+                        Set-NSPConditionalAccessTenantOption -TenantProfile $s.State.ProfilePath -Registration $mode -Confirm:$false | Out-Null
+                        Write-NSPConsoleLine "Registration = $mode. Next: Discover > Preflight (checks the Temporary Access Pass method), then Deploy policies > Plan." -Role Success
                     }
                 }
             )

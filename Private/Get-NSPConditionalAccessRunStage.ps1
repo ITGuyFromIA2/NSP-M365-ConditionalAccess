@@ -23,6 +23,8 @@ function Get-NSPConditionalAccessRunStage {
         'Retire' { @('VerifyRetire', 'DeletePolicy', 'ForgetTravel') }
         'BindSyncedGroup' { @('VerifySyncedGroup', 'BindProfile') }
         'DeleteNamedLocation' { @('VerifyUnreferenced', 'DeleteNamedLocation') }
+        'CreateAuthenticationStrength' { @('VerifyTarget', 'CreateAuthenticationStrength', 'BindProfile') }
+        'BindAuthenticationStrength' { @('VerifyStrength', 'BindProfile') }
         'AddCloudMember' { @('VerifyMember', 'AddMember') }
         # Undo (New-NSPConditionalAccessUndoPlan). Each re-checks the tenant before writing.
         'UndoCreatePolicy' { @('VerifyTarget', 'DeletePolicy', 'ForgetOwnership') }
@@ -30,6 +32,7 @@ function Get-NSPConditionalAccessRunStage {
         'UndoUpdate' { @('VerifyTarget', 'PatchPolicy', 'ConfirmApplied', 'RecordOwnership') }
         'UndoCreateGroup' { @('VerifyUnusedGroup', 'DeleteGroup', 'UnbindProfile') }
         'UndoCreateNamedLocation' { @('VerifyUnreferenced', 'DeleteNamedLocation', 'UnbindProfile') }
+        'UndoCreateAuthenticationStrength' { @('VerifyUnusedStrength', 'DeleteAuthenticationStrength', 'UnbindProfile') }
         'UndoBind' { @('UnbindProfile') }
         'UndoDeleteNamedLocation' { @('VerifyTarget', 'CreateNamedLocation') }
         'UndoAddMember' { @('RemoveMember') }

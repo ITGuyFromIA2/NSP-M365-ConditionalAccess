@@ -50,5 +50,21 @@
   (`Get-NSPConditionalAccessCoverageMailSetup`; `Set-NSPConditionalAccessCoverageSetting -MailFrom/-MailTo/-MailWhen`).
 - Docs: `docs/Operations.md` (runbook); README, PLAN (with "Live validation"), FirstLiveRun, and
   PolicyDefinitions brought up to date.
+- Tenants set up before the tool (from a second client tenant, 2026-10-01): the inventory records
+  breakglass group and role memberships, and `LockoutRisk` now flags only policies that reach
+  breakglass; group slots match client naming (`CONF_MFA`) and the group a matching live policy
+  uses; legacy names compare by name key; adopting a block policy names every exclusion it removes.
+- `Import-NSPConditionalAccessTravel`: existing per-country travel policies and the shared session
+  policy become travel entries the plan adopts.
+- TAP-only registration: `NSP-BASE-REG-02` and `NSP-BASE-REG-03`, chosen per tenant with
+  `Set-NSPConditionalAccessTenantOption -Registration`; definitions gain `Option` and
+  `Grant.AuthenticationStrength` (`{Strength:TapOnly}`); the TAP-only authentication strength is a
+  planned prerequisite (create or bind, undoable); the inventory reads custom strengths and the
+  Temporary Access Pass settings, which the preflight and promotion check.
+- Promotion `-TargetState Disabled`, for a `Deselected` policy once its replacement is On.
+- A forced profile rebuild keeps travel entries, coverage settings, options, strength bindings, and
+  travel country locations.
+- Dashboard: a registration repair signs back in as the tool's app; the header no longer counts a
+  session through another app as connected.
 - Legacy wizard scripts and policy library moved to `Legacy/`; tenant export and client
   account names removed from tracked files.

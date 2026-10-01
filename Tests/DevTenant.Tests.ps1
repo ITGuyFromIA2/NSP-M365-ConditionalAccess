@@ -56,7 +56,8 @@ Describe 'Dev tenant fixture' {
             } catch { $refused.Add($definition['Id']) }
         }
         @($resolved | Sort-Object) | Should -Be @('NSP-ADMIN-MFA-01', 'NSP-BASE-BLOCK-01', 'NSP-BASE-GEO-01', 'NSP-BASE-MFA-01')
-        # Missing MFACatchAll / ExternalRegistration slots or Apple Business Manager block the rest.
-        $refused.Count | Should -Be 7
+        # Missing MFACatchAll / ExternalRegistration slots, Apple Business Manager, or the unbound
+        # TAP-only strength (REG-02, REG-03) block the rest.
+        $refused.Count | Should -Be 9
     }
 }

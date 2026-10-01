@@ -11,8 +11,9 @@ function ConvertTo-NSPConditionalAccessCanonicalPolicy {
           - displayName, state, IDs, timestamps, and @odata annotations are not part of a policy's
             content. State is managed separately (report-only on create, PromoteState to enforce).
 
+        An authentication strength compares by its ID ('grant.authenticationStrength').
         Anything Graph returns that the definition format cannot express (device filters,
-        authentication strength, terms of use, persistent browser, ...) is kept as
+        terms of use, persistent browser, ...) is kept as
         'unsupported.<path>' with its JSON. A definition never produces these, so they always
         show as differences, and adopting a policy cannot silently remove them.
     #>
@@ -91,11 +92,13 @@ function ConvertTo-NSPConditionalAccessCanonicalPolicy {
         switch ($key) {
             'builtInControls' { Add-CanonicalField 'grant.builtInControls' (Get-Value $grant $key) }
             'operator' { }
+            # Graph returns the whole strength object; a body sends only its id. Either way the id counts.
+            'authenticationStrength' { Add-CanonicalField 'grant.authenticationStrength' (Get-Value (Get-Value $grant $key) 'id') -Scalar }
             default { Add-Unsupported "grantControls.$key" (Get-Value $grant $key) }
         }
     }
     # The operator only means something when there are controls to combine.
-    if ($fields.ContainsKey('grant.builtInControls')) { Add-CanonicalField 'grant.operator' (Get-Value $grant 'operator') -Scalar }
+    if ($fields.ContainsKey('grant.builtInControls') -or $fields.ContainsKey('grant.authenticationStrength')) { Add-CanonicalField 'grant.operator' (Get-Value $grant 'operator') -Scalar }
 
     $session = Get-Value $Policy 'sessionControls'
     foreach ($key in Get-Keys $session) {

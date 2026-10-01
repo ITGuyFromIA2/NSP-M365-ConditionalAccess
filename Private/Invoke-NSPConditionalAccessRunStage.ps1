@@ -158,6 +158,19 @@ function Invoke-NSPConditionalAccessRunStage {
                 }
                 return 'No group with this name exists.'
             }
+            if ($Item.Action -eq 'CreateAuthenticationStrength') {
+                if ($Item.ObjectId) { return "Created earlier in this run: $($Item.ObjectId)." }
+                $wanted = (@(Get-Value $Item.DesiredBody 'allowedCombinations') | Sort-Object) -join ','
+                $custom = @(Invoke-NSPGraphCollection -Uri 'policies/authenticationStrengthPolicies' | Where-Object { (Get-Value $_ 'policyType') -eq 'custom' })
+                $same = @($custom | Where-Object { ((@(Get-Value $_ 'allowedCombinations') | Sort-Object) -join ',') -eq $wanted })
+                if ($same.Count) {
+                    Add-ItemValue ObjectId (Get-Value $same[0] 'id')
+                    Add-ItemValue Reused $true
+                    return "Strength '$(Get-Value $same[0] 'displayName')' already allows exactly these combinations ($($Item.ObjectId)); it will be bound, not created."
+                }
+                if (@($custom | Where-Object { (Get-Value $_ 'displayName') -ceq $desiredName }).Count) { throw "A different authentication strength is already named '$desiredName'. Rename or remove it, then re-plan." }
+                return 'No matching authentication strength exists.'
+            }
             if ($Item.Action -eq 'UndoDeleteNamedLocation') {
                 # Restoring a deleted duplicate recreates a duplicate by design; only a resumed run is checked.
                 if ($Item.ObjectId) { return "Recreated earlier in this run: $($Item.ObjectId)." }
@@ -467,11 +480,49 @@ function Invoke-NSPConditionalAccessRunStage {
             Add-ItemValue ObjectId (Get-Value $created 'id')
             return "Created named location '$desiredName' ($($Item.ObjectId))."
         }
+        'CreateAuthenticationStrength' {
+            if ($Item.ObjectId) { return "Not created again; using $($Item.ObjectId)." }
+            $created = Invoke-NSPGraphRequest -Method POST -Uri 'policies/authenticationStrengthPolicies' -Body ([ordered]@{
+                    displayName = $desiredName
+                    description = Get-Value $Item.DesiredBody 'description'
+                    allowedCombinations = @(Get-Value $Item.DesiredBody 'allowedCombinations')
+                })
+            Add-ItemValue ObjectId (Get-Value $created 'id')
+            return "Created authentication strength '$desiredName' ($($Item.ObjectId))."
+        }
+        'VerifyStrength' {
+            $strengthId = Get-Value $Item.DesiredBody 'strengthId'
+            $strength = try { Invoke-NSPGraphRequest -Uri "policies/authenticationStrengthPolicies/$strengthId" } catch { if (Test-NotFound $_) { $null } else { throw } }
+            if (-not $strength) { throw "Authentication strength $strengthId no longer exists. Re-plan." }
+            $wanted = (@(Get-Value $Item.DesiredBody 'allowedCombinations') | Sort-Object) -join ','
+            if (((@(Get-Value $strength 'allowedCombinations') | Sort-Object) -join ',') -ne $wanted) {
+                throw "Authentication strength '$(Get-Value $strength 'displayName')' no longer allows exactly $wanted. Nothing was bound. Re-plan."
+            }
+            Add-ItemValue ObjectId $strengthId
+            return "Authentication strength '$(Get-Value $strength 'displayName')' is present and unchanged."
+        }
+        'VerifyUnusedStrength' {
+            $strengthId = Get-Value $Item.DesiredBody 'id'
+            $strength = try { Invoke-NSPGraphRequest -Uri "policies/authenticationStrengthPolicies/$strengthId" } catch { if (Test-NotFound $_) { $null } else { throw } }
+            if (-not $strength) { Add-ItemValue AlreadyApplied $true; return 'The authentication strength is already gone.' }
+            $users = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object {
+                    (Get-Value (Get-Value (Get-Value $_ 'grantControls') 'authenticationStrength') 'id') -eq $strengthId
+                } | ForEach-Object { Get-Value $_ 'displayName' })
+            if ($users.Count) { throw "Authentication strength '$(Get-Value $strength 'displayName')' is used by: $($users -join ', '). Undo or re-plan those first. Nothing was deleted." }
+            return 'No policy uses the authentication strength.'
+        }
+        'DeleteAuthenticationStrength' {
+            if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Nothing to delete.' }
+            $strengthId = Get-Value $Item.DesiredBody 'id'
+            try { Invoke-NSPGraphRequest -Method DELETE -Uri "policies/authenticationStrengthPolicies/$strengthId" | Out-Null } catch { if (-not (Test-NotFound $_)) { throw } }
+            return "Deleted authentication strength $strengthId."
+        }
         'BindProfile' {
             $kind, $key = $Item.ItemId -split ':', 2
-            $bindKind = switch ($kind) { 'group' { 'Group' } 'travelgroup' { 'TravelGroup' } default { 'Country' } }
+            $bindKind = switch ($kind) { 'group' { 'Group' } 'travelgroup' { 'TravelGroup' } 'strength' { 'Strength' } default { 'Country' } }
             if (Get-Value $Item.DesiredBody 'bindKind') { $bindKind = Get-Value $Item.DesiredBody 'bindKind'; $key = Get-Value $Item.DesiredBody 'key' }
-            Write-NSPConditionalAccessProfileBinding -ProfilePath $Run.ProfilePath -Kind $bindKind -Key $key -ObjectId $Item.ObjectId -Label $desiredName
+            $label = if ($desiredName) { $desiredName } else { Get-Value $Item.DesiredBody 'label' }
+            Write-NSPConditionalAccessProfileBinding -ProfilePath $Run.ProfilePath -Kind $bindKind -Key $key -ObjectId $Item.ObjectId -Label $label
             return "Bound $($Item.ObjectId) to $bindKind $key in the tenant profile. Re-plan to use it."
         }
         'WriteOnPremScript' {

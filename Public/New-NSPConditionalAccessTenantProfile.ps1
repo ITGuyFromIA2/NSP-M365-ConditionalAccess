@@ -14,7 +14,9 @@ function New-NSPConditionalAccessTenantProfile {
             an interactive choice, or, with -AcceptProposals, an unambiguous proposal. An
             ambiguous slot is never guessed. A slot with no match is recorded as Missing, with
             the name to create it under, for the planner.
-          - An existing profile is not overwritten without -Force.
+          - An existing profile is not overwritten without -Force. A forced rebuild keeps travel
+            entries, coverage settings, tenant options, authentication strength bindings, and
+            country locations it did not rebind.
 
         -Interactive prompts through NSP.Console, loaded like NSP.M365.Graph.
     .EXAMPLE
@@ -165,6 +167,21 @@ function New-NSPConditionalAccessTenantProfile {
         Groups = $groupsOut
         NamedLocations = [ordered]@{ Countries = $countriesOut; Named = [ordered]@{} }
         MissingCountries = $missingCountries.ToArray()
+    }
+
+    # A rebuild replaces what comes from the inventory and keeps what the operator set up since:
+    # travel entries, coverage settings, tenant options, authentication strength bindings, and
+    # country locations bound for travel.
+    if (Test-Path -LiteralPath $profilePath) {
+        $previous = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+        foreach ($section in 'Travel', 'Coverage', 'Options', 'AuthenticationStrengths') {
+            if ($previous.PSObject.Properties[$section] -and $null -ne $previous.$section) { $tenantProfile[$section] = $previous.$section }
+        }
+        if ($previous.NamedLocations -and $previous.NamedLocations.Countries) {
+            foreach ($country in $previous.NamedLocations.Countries.PSObject.Properties) {
+                if (-not $countriesOut.Contains($country.Name)) { $countriesOut[$country.Name] = $country.Value }
+            }
+        }
     }
 
     if ($Interactive) {

@@ -108,8 +108,10 @@ Safety defects the new design must close (from the legacy review):
 ```
 
 Symbolic references: `{BreakGlass}`, `{ServiceAccounts}`, `{Group:<Slot>}`, `{Role:<Name>}`,
-`{Location:<Name>}`, `{App:<DisplayName>}`, `{Country:<ISO>|Home}`, and for travel
-`{TravelGroup:<Key>}` and `{TravelGroups:Active|Enforced}`. Graph keywords (`All`, `AllTrusted`,
+`{Location:<Name>}`, `{App:<DisplayName>}`, `{Country:<ISO>|Home}`, `{Strength:<Name>}` (in
+`Grant.AuthenticationStrength`), and for travel `{TravelGroup:<Key>}` and
+`{TravelGroups:Active|Enforced}`. A definition with `Option = '<Name>=<Value>'` is one of several
+alternatives, planned only where the tenant profile's `Options` choose it. Graph keywords (`All`, `AllTrusted`,
 `GuestsOrExternalUsers`) pass through. Travel policies are not files: the planner generates them
 from the profile's travel entries (see TravelMFA). The authoring reference is `docs/PolicyDefinitions.md`.
 
@@ -150,12 +152,14 @@ ambiguity stops.
 | No record, several equal candidates | `Conflict`: stop |
 | No record, no candidate | `Create` in report-only; the returned `id` is recorded immediately |
 | Operator requests enforcement | `PromoteState` in a promotion plan (`PromotionBlocked` when a gate fails) |
-| Prerequisites | `CreateNamedLocation`, `CreateGroup` (cloud), `CreateOnPremGroup` (the tech runs a generated `New-ADGroup` script) |
+| Prerequisites | `CreateNamedLocation`, `CreateGroup` (cloud), `CreateOnPremGroup` (the tech runs a generated `New-ADGroup` script), `CreateAuthenticationStrength` / `BindAuthenticationStrength` |
+| An owned policy the tenant's options no longer select | `Deselected` (turn off with a `Disabled` promotion once its replacement is On) |
+| A travel policy found by `Import-NSPConditionalAccessTravel` | `AdoptOrReview`, confidence `Imported` |
 | A synced group with the slot's (or travel entry's) expected name has appeared | `BindSyncedGroup` |
 | An unreferenced duplicate of a bound country location | `DeleteNamedLocation` (optional cleanup) |
 | A travel entry expired or was retired | `Retire` once nothing excludes its group, else `RetirePending` |
 | Uncovered users (coverage plan) | `AddCloudMember`, `AddOnPremMember`, or `CoverageHeld` |
-| Undo of a run (undo plan) | `UndoCreatePolicy`, `UndoAdopt`, `UndoUpdate`, `PromoteState`, `UndoCreateGroup`, `UndoCreateNamedLocation`, `UndoBind`, `UndoDeleteNamedLocation`, `UndoAddMember`, `UndoAddOnPremMember`, or `NotUndoable` |
+| Undo of a run (undo plan) | `UndoCreatePolicy`, `UndoAdopt`, `UndoUpdate`, `PromoteState`, `UndoCreateGroup`, `UndoCreateNamedLocation`, `UndoCreateAuthenticationStrength`, `UndoBind`, `UndoDeleteNamedLocation`, `UndoAddMember`, `UndoAddOnPremMember`, or `NotUndoable` |
 
 The normalized hash covers the resolved body and ignores `id`, `displayName`, `state`, timestamps, and
 `templateId`, so a disabled copy of a policy still matches. It is never adopted automatically.
@@ -209,6 +213,14 @@ Conditional Access cannot express "block unless in group X *and* in country Y" i
   an expiring trip's policy.
 - Overlap: `Test-NSPConditionalAccessTravelOverlap` reads each active entry's transitive members and
   reports users in two or more entries. An unreadable group throws rather than report clean.
+- **Import (2026-10-01):** `Import-NSPConditionalAccessTravel` turns the legacy per-country model
+  (one block policy per country for one group, allowing home plus that country) into country entries
+  with `ImportedPolicyId`, binding the group and the country location; a shared MFA + sign-in
+  frequency policy over those groups becomes `Travel.ImportedSessionPolicyId` (days become hours,
+  capped at 720). The planner pre-claims imported policies for their travel definition and adopts
+  them. An **enabled** imported policy counts as Enforced, so an adopted GEO-01 keeps its group
+  excluded (the invariant is a travel policy that is On, owned or not). Anything that does not fit
+  is reported, not guessed.
 
 ### Graph layer (NSP.M365.Graph)
 
@@ -279,6 +291,10 @@ dev tenant; `docs/Operations.md` has the commands.
 | Scheduled coverage: coverage app, certificate, task, one held and one normal run | Pending |
 | E-mailed report via Exchange RBAC for Applications | Pending |
 | Windows PowerShell 5.1 at run time (the scheduled task uses it) | Pending; offline tests import under 5.1 and run under 7 |
+| Inventory memberships (`transitiveMemberOf` for breakglass and referenced users) | Pending; the 2026-10-01 client inventory predates it |
+| Inventory of custom authentication strengths and the Temporary Access Pass settings (may need more than `Policy.Read.All`; a read failure is reported, not thrown) | Pending |
+| Travel import and adoption of the imported policies (second client tenant) | Offline against its 2026-10-01 inventory; not run |
+| TAP-only strength create/bind, NSP-BASE-REG-02/03 create and promote, Disabled promotion | Pending |
 
 ## Draft policy codes (from the legacy set)
 
@@ -519,6 +535,36 @@ These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a 
 - `NSP-BASE-MFA-01` adoption drops a portal-added 30-day sign-in frequency and an extra included
   group. The operator approved it in the dev tenant on 2026-09-25; decide per client tenant.
 
+## Client tenants seen (2026-10-01)
+
+A second tenant (hybrid, 42 policies, set up by NSP before this tool) was inventoried read-only. It
+drove these changes, and its raw inventory stays in the ignored folder:
+
+- The old lockout check flagged every group-scoped block policy. It now uses breakglass memberships.
+- Slot groups were named `CONF_*`. The profile proposal now also takes the group the matching live
+  policy uses.
+- Older NSP names (`NSP - Admin - MFA Policy (Exempt Admin)`, `Pre - NSP - Intune - MFA for Join`,
+  `Allow Access - ONLY USA`) matched nothing, so the plan proposed duplicates. Name keys and two
+  added legacy names fix this.
+- Per-country travel policies: `Import-NSPConditionalAccessTravel`. Findings it reports there: one
+  country policy excludes no location (its group is blocked everywhere), one group is not excluded
+  from the home-country block, and one travel-named group has no policy.
+
+## Registration rules (TAP, 2026-10-01)
+
+- The user chose an **authentication strength**, not an Authentication Context (a context cannot be
+  combined with the registration user action).
+- Per tenant: `Options.Registration` = `TrustedLocations` (REG-01, default), `TapOutsideTrusted`
+  (REG-02), or `TapEverywhere` (REG-03, offices without a static IP). Only the chosen one is planned.
+- The strength allows `temporaryAccessPassOneTime` and `temporaryAccessPassMultiUse`. A custom
+  strength with exactly those combinations is bound instead of creating another; undo never deletes
+  a strength that existed before the run, and refuses while a policy uses it.
+- The tool only checks the Temporary Access Pass method (enabled, multi-use allowed, all users); it
+  does not change it. Managing it would add `Policy.ReadWrite.AuthenticationMethod` (deferred).
+  Promotion of a TAP policy is blocked while the method is off.
+- Switching away from REG-01 leaves it owned and On; the plan shows it `Deselected`, to turn off
+  with a `Disabled` promotion once the TAP policy is On.
+
 ## Open items
 
 - Multi-tenant concurrency (with NSP.M365.IntuneManager), and when to move from per-tenant
@@ -539,3 +585,5 @@ These are deliberately unchanged in Phase 2 so parity stays exact. Each needs a 
   report per run. Add retention (the old job kept 30 days) after the first weeks of real use.
 - **Undo of a retired travel policy** (recreate from `PreviousBody` with a new ID) is not built.
 - NSP-Graph's `app-only-registration` branch holds the app-only work; merge it with this branch.
+- **Temporary Access Pass method management** (enable it, allow multi-use) from the tool: deferred by the user (2026-10-01); needs `Policy.ReadWrite.AuthenticationMethod`.
+- Read-only **survey mode** (Graph PowerShell's app, read scopes, no registration) for looking at client tenants without registering the tool there: offered, not built.

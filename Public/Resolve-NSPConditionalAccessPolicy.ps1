@@ -76,7 +76,13 @@ function Resolve-NSPConditionalAccessPolicy {
         if ($Definition['Grant']) {
             $body['grantControls'] = [ordered]@{
                 operator = $Definition['Grant']['Operator']
-                builtInControls = @($Definition['Grant']['BuiltInControls'])
+                builtInControls = @($Definition['Grant']['BuiltInControls'] | Where-Object { $_ })
+            }
+            $strength = $Definition['Grant']['AuthenticationStrength']
+            if ($strength -and $strength -cmatch $schema.ReferencePattern) {
+                $strengthId = Resolve-NSPConditionalAccessReference -Kind $Matches['kind'] -Name $Matches['name'] `
+                    -TenantProfile $TenantProfile -Directory $Directory -Context "$($Definition['Id']) Grant.AuthenticationStrength"
+                $body['grantControls']['authenticationStrength'] = [ordered]@{ id = [string]$strengthId }
             }
         }
         $frequency = if ($Definition['Session']) { $Definition['Session']['SignInFrequency'] } else { $null }

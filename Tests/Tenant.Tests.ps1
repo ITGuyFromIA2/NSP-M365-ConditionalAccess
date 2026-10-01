@@ -51,6 +51,13 @@ BeforeAll {
                 return @{ value = @() }
             }
             switch ($path) {
+                'policies/authenticationStrengthPolicies' { return @{ value = @(
+                            @{ id = '00000000-0000-0000-0000-000000000002'; displayName = 'Multifactor authentication'; policyType = 'builtIn'; allowedCombinations = @('password,sms') }
+                            @{ id = 'str-tap'; displayName = 'TAP'; policyType = 'custom'; allowedCombinations = @('temporaryAccessPassOneTime', 'temporaryAccessPassMultiUse') }
+                        ) } }
+                'policies/authenticationMethodsPolicy/authenticationMethodConfigurations/TemporaryAccessPass' {
+                    return @{ id = 'TemporaryAccessPass'; state = 'enabled'; isUsableOnce = $false; defaultLifetimeInMinutes = 60; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }) }
+                }
                 'organization' { return @{ value = @(@{ id = $orgId; onPremisesSyncEnabled = $true; verifiedDomains = @(@{ name = 'fixture.onmicrosoft.com'; isDefault = $true }) }) } }
                 'identity/conditionalAccess/policies' { return @{ value = $policies } }
                 'identity/conditionalAccess/namedLocations' { return @{ value = @(@{ id = 'loc-1'; displayName = 'US Region' }) } }
@@ -92,6 +99,9 @@ Describe 'Get-NSPConditionalAccessInventory' {
         @($inventory.Policies).Count | Should -Be 2
         @($inventory.Groups).Count | Should -Be 2 -Because 'duplicate group names are kept for review, not collapsed'
         @($inventory.BreakGlassCandidates).Count | Should -Be 1
+        @($inventory.AuthenticationStrengths | ForEach-Object { $_.id }) | Should -Be @('str-tap') -Because 'only custom strengths are kept'
+        $inventory.TemporaryAccessPass.State | Should -Be 'enabled'
+        $inventory.TemporaryAccessPass.IsUsableOnce | Should -BeFalse
         $inventory.Memberships['u-1'].Groups | Should -Be @('g-1')
         $inventory.Memberships['u-1'].Roles | Should -Be @('62e90394-69f5-4237-9190-012177145e10')
         @($inventory.Memberships['11111111-1111-1111-1111-111111111111'].Groups).Count | Should -Be 0

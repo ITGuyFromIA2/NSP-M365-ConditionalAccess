@@ -27,6 +27,7 @@ function Get-LiveInventory {
     $inventory.Policies = @($Tenant.Fake.Policies.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
     $inventory.Groups = @($Tenant.Fake.Groups.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
     $inventory.NamedLocations = @($Tenant.Fake.Locations.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
+    $inventory | Add-Member -NotePropertyName AuthenticationStrengths -NotePropertyValue @($Tenant.Fake.Strengths.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json }) -Force
     $inventory
 }
 

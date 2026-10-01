@@ -25,6 +25,11 @@ function New-NSPConditionalAccessPromotionPlan {
         A policy that requires the TAP-only authentication strength is also blocked while the
         Temporary Access Pass method is off, and warned about its other TAP findings.
 
+        While Security Defaults is on, the plan starts with a DisableSecurityDefaults item and
+        every promotion to On depends on it: Graph refuses to turn a policy On otherwise, and
+        turning it off only now (not when the report-only policies were created) never leaves
+        the tenant without MFA enforcement.
+
         The result has the deployment plan's shape, so Set-NSPConditionalAccessPlanDecision,
         Get-NSPConditionalAccessPlanSummary, and the run commands work on it unchanged.
     .EXAMPLE
@@ -147,6 +152,44 @@ function New-NSPConditionalAccessPromotionPlan {
             DesiredBody = [ordered]@{ state = $toState }
             DesiredHash = $hash
             LiveHash = $hash
+        }
+    }
+
+    # Security Defaults on: Graph refuses to turn any policy On. Turning it off is planned here,
+    # first in the run, so it happens moments before the first promotion and never during the
+    # report-only weeks (when it is still the tenant's only MFA). Every promotion depends on it.
+    $items = @($items)
+    $defaults = Get-Value $Inventory 'SecurityDefaults'
+    $promotions = @($items | Where-Object Action -eq 'PromoteState')
+    if ($TargetState -eq 'Enabled' -and $promotions.Count) {
+        if ($null -eq $defaults -or -not (Get-Value $defaults 'Available')) {
+            foreach ($item in $promotions) { $item.Warnings = @(@($item.Warnings) + 'Whether Security Defaults is on is unknown (take a new inventory). If it is on, Graph refuses the promotion.') }
+        } elseif (Get-Value $defaults 'IsEnabled') {
+            foreach ($item in $promotions) { $item.DependsOn = @(@($item.DependsOn | Where-Object { $_ }) + 'securitydefaults') }
+            $items = @([pscustomobject][ordered]@{
+                    ItemId = 'securitydefaults'
+                    Kind = 'TenantSetting'
+                    Action = 'DisableSecurityDefaults'
+                    Decision = 'Pending'
+                    DefinitionId = $null
+                    DisplayName = 'Security Defaults'
+                    Confidence = $null
+                    Score = $null
+                    LiveObjectId = $null
+                    LiveDisplayName = 'Security Defaults'
+                    LiveState = 'enabled'
+                    DependsOn = @()
+                    Reason = 'Turns Security Defaults off, immediately before the promotions in this run. Graph refuses to turn any Conditional Access policy On while it is on. Every promotion here depends on it.'
+                    Differences = @()
+                    Warnings = @(
+                        'Security Defaults also requires every user to register for MFA and blocks legacy authentication. After this, only the Conditional Access policies that are On do that. Approve the baseline MFA policies in the same run.'
+                        'Undo turns it back on, but only once every Conditional Access policy is back in report-only or off.'
+                    )
+                    Impact = $null
+                    DesiredBody = [ordered]@{ isEnabled = $false }
+                    DesiredHash = $null
+                    LiveHash = $null
+                }) + $items
         }
     }
 

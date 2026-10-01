@@ -290,6 +290,44 @@ function Invoke-NSPConditionalAccessRunStage {
             }
             return "Read back: $desiredState$(if ($attempt) { " after $attempt re-read(s)" })."
         }
+        'VerifySecurityDefaults' {
+            $wanted = [bool](Get-Value $Item.DesiredBody 'isEnabled')
+            $current = [bool](Get-Value (Invoke-NSPGraphRequest -Uri 'policies/identitySecurityDefaultsEnforcementPolicy') 'isEnabled')
+            if (-not $Item.PSObject.Properties['PreviousBody']) { Add-ItemValue PreviousBody ([ordered]@{ isEnabled = $current }) }
+            if ($current -eq $wanted) {
+                Add-ItemValue AlreadyApplied $true
+                return "Security Defaults is already $(if ($wanted) { 'on' } else { 'off' }); no update needed."
+            }
+            if ($wanted) {
+                # Graph refuses to turn Security Defaults on while any policy is On; say which.
+                $on = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object { (Get-Value $_ 'state') -eq 'enabled' } | ForEach-Object { Get-Value $_ 'displayName' })
+                if ($on.Count) { throw "Security Defaults cannot be turned on while $($on.Count) Conditional Access policies are On ($($on -join ', ')). Roll them back to report-only first. Nothing was written." }
+            }
+            return "Security Defaults is $(if ($current) { 'on' } else { 'off' })."
+        }
+        'PatchSecurityDefaults' {
+            if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Skipped: already applied.' }
+            $wanted = [bool](Get-Value $Item.DesiredBody 'isEnabled')
+            Invoke-NSPGraphRequest -Method PATCH -Uri 'policies/identitySecurityDefaultsEnforcementPolicy' -Body @{ isEnabled = $wanted } | Out-Null
+            return "Turned Security Defaults $(if ($wanted) { 'on' } else { 'off' })."
+        }
+        'ConfirmSecurityDefaults' {
+            $wanted = [bool](Get-Value $Item.DesiredBody 'isEnabled')
+            $delays = @(2, 4, 8, 15)
+            if ($null -ne $script:ConfirmAppliedDelaySeconds) { $delays = @($script:ConfirmAppliedDelaySeconds) }
+            $attempt = 0
+            while ($true) {
+                $current = [bool](Get-Value (Invoke-NSPGraphRequest -Uri 'policies/identitySecurityDefaultsEnforcementPolicy') 'isEnabled')
+                if ($current -eq $wanted -or $attempt -ge $delays.Count) { break }
+                Start-Sleep -Seconds $delays[$attempt]
+                $attempt++
+            }
+            if ($current -ne $wanted) {
+                # The promotions after this would be refused; stop the run here.
+                throw "Security Defaults still reads $(if ($current) { 'on' } else { 'off' }) after the update. Check it in the Entra admin center, then resume the run."
+            }
+            return "Read back: Security Defaults is $(if ($wanted) { 'on' } else { 'off' })."
+        }
         'VerifySyncedGroup' {
             $groupId = Get-Value $Item.DesiredBody 'groupId'
             $group = try { Invoke-NSPGraphRequest -Uri "groups/$groupId`?`$select=id,displayName,onPremisesSyncEnabled" } catch { if (Test-NotFound $_) { $null } else { throw } }

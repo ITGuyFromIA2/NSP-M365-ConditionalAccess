@@ -28,6 +28,7 @@ function Get-NSPConditionalAccessPlanSummary {
             Target = if ($item.DisplayName) { $item.DisplayName } else { $item.ItemId }
             Match = $match
             Changes = if ($item.Kind -eq 'Promotion' -and $item.Action -eq 'PromoteState') { "state: $($item.LiveState) -> $($item.DesiredBody.state)" }
+            elseif ($item.Kind -eq 'TenantSetting') { "Security Defaults: $($item.LiveState) -> $(if ($item.DesiredBody.isEnabled) { 'enabled' } else { 'disabled' })" }
             else { (@($item.Differences | ForEach-Object { $_.Field }) -join ', ') }
             DependsOn = (@($item.DependsOn) -join ', ')
             # Why an item cannot run, and anything an approver should weigh first.

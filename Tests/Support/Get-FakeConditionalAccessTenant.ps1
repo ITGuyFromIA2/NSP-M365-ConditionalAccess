@@ -1,5 +1,5 @@
 # In-memory tenant for the Fake transport: Conditional Access policies, named locations, groups,
-# and custom authentication strengths, seeded from an inventory. PATCH replaces each top-level property it names, and a
+# custom authentication strengths, and the Security Defaults setting, seeded from an inventory. PATCH replaces each top-level property it names, and a
 # null value removes it. A test can inject a failure: $state.FailNext = @{ Method = 'GET'; Match = 'policies/'; Times = 1 }.
 function Get-FakeConditionalAccessTenant {
     param([Parameter(Mandatory)]$Inventory)
@@ -12,6 +12,7 @@ function Get-FakeConditionalAccessTenant {
         Groups = [ordered]@{}
         Locations = [ordered]@{}
         Strengths = [ordered]@{}
+        SecurityDefaults = @{ isEnabled = $false }
         Writes = [System.Collections.Generic.List[string]]::new()
         # Each write body as the real transport serializes it, so tests can check the wire shape.
         Bodies = [System.Collections.Generic.List[string]]::new()
@@ -25,6 +26,7 @@ function Get-FakeConditionalAccessTenant {
     foreach ($g in @($Inventory.Groups)) { $h = & $toStore $g; $state.Groups[$h.id] = $h }
     foreach ($l in @($Inventory.NamedLocations)) { $h = & $toStore $l; $state.Locations[$h.id] = $h }
     foreach ($s in @($Inventory.AuthenticationStrengths | Where-Object { $_ })) { $h = & $toStore $s; $state.Strengths[$h.id] = $h }
+    if ($Inventory.PSObject.Properties['SecurityDefaults'] -and $Inventory.SecurityDefaults.Available) { $state.SecurityDefaults.isEnabled = [bool]$Inventory.SecurityDefaults.IsEnabled }
 
     $responder = {
         param($Method, $Uri, $Body)
@@ -33,6 +35,16 @@ function Get-FakeConditionalAccessTenant {
         if ($state.FailNext -and $state.FailNext.Method -eq $Method -and $path -match $state.FailNext.Match -and $state.FailNext.Times -gt 0) {
             $state.FailNext.Times--
             throw "Injected failure: $Method $path"
+        }
+        if ($path -eq 'policies/identitySecurityDefaultsEnforcementPolicy') {
+            if ($Method -eq 'GET') { return @{ id = '00000000-0000-0000-0000-000000000005'; isEnabled = $state.SecurityDefaults.isEnabled } }
+            if ($Method -eq 'PATCH') {
+                $state.Writes.Add('PATCH securityDefaults')
+                $state.Bodies.Add((ConvertTo-Json -InputObject $Body -Depth 32 -Compress))
+                if ([bool]$Body.isEnabled -and @($state.Policies.Values | Where-Object { $_.state -eq 'enabled' }).Count) { throw 'BadRequest: Conditional Access policies are enabled. Disable them before enabling Security Defaults.' }
+                $state.SecurityDefaults.isEnabled = [bool]$Body.isEnabled
+                return $null
+            }
         }
         $state.Counter++
         $newId = '10000000-0000-4000-8000-{0:D12}' -f $state.Counter
@@ -77,6 +89,7 @@ function Get-FakeConditionalAccessTenant {
             'PATCH' {
                 if (-not $store.Contains($id)) { throw "Request_ResourceNotFound: $collection/$id" }
                 $patch = & $toStore $Body
+                if ($collection -eq 'policies' -and $patch['state'] -eq 'enabled' -and $state.SecurityDefaults.isEnabled) { throw 'BadRequest: Security Defaults is enabled in the tenant. Disable it before enabling a Conditional Access policy.' }
                 if ($state.StaleReads -gt 0) { $state.PreImages[$id] = & $toStore $store[$id] }
                 foreach ($key in @($patch.Keys)) {
                     if ($null -eq $patch[$key]) { $store[$id].Remove($key) } else { $store[$id][$key] = $patch[$key] }

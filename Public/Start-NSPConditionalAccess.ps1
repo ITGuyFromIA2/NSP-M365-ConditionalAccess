@@ -24,7 +24,7 @@ function Start-NSPConditionalAccess {
         [string]$ConfigRoot
     )
 
-    Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console'
+    Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console' -MinimumVersion '0.1.1'
     Import-NSPM365Graph
     function Get-KnownTenant {
         $folder = Get-NSPConditionalAccessLocalPath -Kind AppRegistrations -ConfigRoot $ConfigRoot

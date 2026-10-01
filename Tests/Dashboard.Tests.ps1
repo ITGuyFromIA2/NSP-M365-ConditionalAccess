@@ -4,7 +4,7 @@
 BeforeAll {
     $repoRoot = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $repoRoot 'NSP.M365.ConditionalAccess.psd1') -Force -ErrorAction Stop
-    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph; Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console' }
+    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph; Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console' -MinimumVersion '0.1.1' }
     $script:fixtures = Join-Path $PSScriptRoot 'Fixtures\DevTenant'
     $script:inventory = Get-Content (Join-Path $script:fixtures 'Inventory.json') -Raw | ConvertFrom-Json
     $script:tenantId = $script:inventory.TenantId

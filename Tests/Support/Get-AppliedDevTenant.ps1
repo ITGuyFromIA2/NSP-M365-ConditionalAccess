@@ -21,13 +21,15 @@ function Get-AppliedTenant {
 }
 
 function Get-LiveInventory {
-    # The base inventory with the fake tenant's current policies, groups, and named locations.
+    # The base inventory with the fake tenant's current policies, groups, named locations,
+    # authentication strengths, and Security Defaults setting.
     param($Tenant)
     $inventory = $Tenant.BaseInventory | ConvertTo-Json -Depth 32 | ConvertFrom-Json
     $inventory.Policies = @($Tenant.Fake.Policies.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
     $inventory.Groups = @($Tenant.Fake.Groups.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
     $inventory.NamedLocations = @($Tenant.Fake.Locations.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json })
     $inventory | Add-Member -NotePropertyName AuthenticationStrengths -NotePropertyValue @($Tenant.Fake.Strengths.Values | ForEach-Object { $_ | ConvertTo-Json -Depth 32 | ConvertFrom-Json }) -Force
+    $inventory | Add-Member -NotePropertyName SecurityDefaults -NotePropertyValue ([pscustomobject]@{ Available = $true; IsEnabled = [bool]$Tenant.Fake.SecurityDefaults.isEnabled }) -Force
     $inventory
 }
 

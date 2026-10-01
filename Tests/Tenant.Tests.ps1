@@ -59,6 +59,7 @@ BeforeAll {
                     return @{ id = 'TemporaryAccessPass'; state = 'enabled'; isUsableOnce = $false; defaultLifetimeInMinutes = 60; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }) }
                 }
                 'organization' { return @{ value = @(@{ id = $orgId; onPremisesSyncEnabled = $true; verifiedDomains = @(@{ name = 'fixture.onmicrosoft.com'; isDefault = $true }) }) } }
+                'policies/identitySecurityDefaultsEnforcementPolicy' { return @{ id = '00000000-0000-0000-0000-000000000005'; isEnabled = $true } }
                 'identity/conditionalAccess/policies' { return @{ value = $policies } }
                 'identity/conditionalAccess/namedLocations' { return @{ value = @(@{ id = 'loc-1'; displayName = 'US Region' }) } }
                 'groups' { return @{ value = @(@{ id = 'g-1'; displayName = 'Group-EnableO365MFA'; onPremisesSyncEnabled = $true }, @{ id = 'g-2'; displayName = 'Group-EnableO365MFA'; onPremisesSyncEnabled = $null }) } }
@@ -102,6 +103,7 @@ Describe 'Get-NSPConditionalAccessInventory' {
         @($inventory.AuthenticationStrengths | ForEach-Object { $_.id }) | Should -Be @('str-tap') -Because 'only custom strengths are kept'
         $inventory.TemporaryAccessPass.State | Should -Be 'enabled'
         $inventory.TemporaryAccessPass.IsUsableOnce | Should -BeFalse
+        $inventory.SecurityDefaults.IsEnabled | Should -BeTrue
         $inventory.Memberships['u-1'].Groups | Should -Be @('g-1')
         $inventory.Memberships['u-1'].Roles | Should -Be @('62e90394-69f5-4237-9190-012177145e10')
         @($inventory.Memberships['11111111-1111-1111-1111-111111111111'].Groups).Count | Should -Be 0

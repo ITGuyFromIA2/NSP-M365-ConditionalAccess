@@ -25,8 +25,9 @@ Describe 'Dev tenant fixture' {
         $summary['MissingGroupSlot'] | Should -Be 2
         $summary['OrphanNamedLocation'] | Should -Be 4
         $summary['TemplatePolicy'] | Should -Be 2
+        $summary['SecurityDefaultsUnverified'] | Should -Be 1 -Because 'the fixture predates the Security Defaults check'
         @($findings | Where-Object { $_.Rule -notin $summary.Keys }).Count | Should -Be 0
-        @($summary.Keys).Count | Should -Be 6 -Because 'no other rule fires on this tenant'
+        @($summary.Keys).Count | Should -Be 7 -Because 'no other rule fires on this tenant'
 
         ($findings | Where-Object Rule -eq 'LockoutRisk').Subject | Should -Contain 'Only Allow Access from USA'
     }

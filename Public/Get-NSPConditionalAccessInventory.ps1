@@ -14,7 +14,8 @@ function Get-NSPConditionalAccessInventory {
             reference it, sorted by how many policies exclude it (NotFound if since deleted);
           - group and active role memberships (transitive) of breakglass candidates and referenced
             users, so the preflight can evaluate group- and role-scoped policies;
-          - custom authentication strengths, and the Temporary Access Pass method settings;
+          - custom authentication strengths, the Temporary Access Pass method settings, and
+            whether Security Defaults is on;
           - directory sync accounts (members of either directory-sync role);
           - directory role templates, cross-checked against the module's role table;
           - service principals for each application name the definitions reference.
@@ -80,6 +81,13 @@ function Get-NSPConditionalAccessInventory {
             DefaultLifetimeInMinutes = $tap['defaultLifetimeInMinutes']
             IncludeTargets = @($tap['includeTargets'] | Where-Object { $_ } | ForEach-Object { [ordered]@{ Id = $_['id']; TargetType = $_['targetType'] } })
         }
+    } catch {
+        [ordered]@{ Available = $false; Reason = "$_" }
+    }
+    # Security Defaults: while on, Graph refuses to turn a Conditional Access policy On.
+    $securityDefaults = try {
+        $defaults = Invoke-NSPGraphRequest -Uri 'policies/identitySecurityDefaultsEnforcementPolicy'
+        [ordered]@{ Available = $true; IsEnabled = [bool]$defaults['isEnabled'] }
     } catch {
         [ordered]@{ Available = $false; Reason = "$_" }
     }
@@ -194,6 +202,7 @@ function Get-NSPConditionalAccessInventory {
         Memberships = $memberships
         AuthenticationStrengths = $strengths
         TemporaryAccessPass = $tapMethod
+        SecurityDefaults = $securityDefaults
         RoleTemplates = $roleTemplates
         RoleTableCheck = @($roleTableCheck)
         Directory = [ordered]@{ Applications = $applications }

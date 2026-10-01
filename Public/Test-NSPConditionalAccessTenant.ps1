@@ -22,6 +22,9 @@ function Test-NSPConditionalAccessTenant {
           - ServiceAccountNotExcluded: an enabled policy that includes All users does not exclude a service account.
           - StaleExclusion: a policy excludes a user that no longer exists.
           - MissingApplication / AmbiguousApplication: an application named by a definition is not resolvable.
+          - SecurityDefaultsEnabled: Security Defaults is on, so no policy can be turned On yet. The
+            promotion plan turns it off just before the first promotion.
+          - SecurityDefaultsUnverified: the setting could not be read (Info when the inventory predates it).
         Info:
           - OrphanNamedLocation: an unreferenced duplicate of a bound country location (cleanup candidate).
           - MissingGroupSlot / MissingCountry / MissingStrength: the planner will propose creating it.
@@ -246,6 +249,14 @@ function Test-NSPConditionalAccessTenant {
                 Add-Finding Warning TapNotForAllUsers 'Temporary Access Pass' "The method targets only some groups ($($targets -join ', ')); users outside them cannot get a pass and so cannot register under $users."
             }
         }
+    }
+
+    $defaults = Get-Value $Inventory 'SecurityDefaults'
+    if ($null -eq $defaults) { Add-Finding Info SecurityDefaultsUnverified 'Security Defaults' 'The inventory predates the Security Defaults check; take a new inventory.' }
+    elseif (-not (Get-Value $defaults 'Available')) { Add-Finding Warning SecurityDefaultsUnverified 'Security Defaults' "Whether Security Defaults is on could not be read ($(Get-Value $defaults 'Reason'))." }
+    elseif (Get-Value $defaults 'IsEnabled') {
+        Add-Finding Warning SecurityDefaultsEnabled 'Security Defaults' ('Security Defaults is on. No Conditional Access policy can be turned On while it is. ' +
+            'Policies can still be deployed in report-only. The promotion plan turns Security Defaults off immediately before the first promotion, so the tenant is never left without MFA.')
     }
 
     $order = @{ Error = 0; Warning = 1; Info = 2 }

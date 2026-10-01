@@ -100,6 +100,15 @@ function New-NSPConditionalAccessUndoPlan {
                 $base.DesiredBody = [ordered]@{ state = $item.LiveState }
                 $base.Reason = "Sets the state back to $($item.LiveState)."
             }
+            'DisableSecurityDefaults' {
+                if (-not $completed) { $base.Reason = 'Security Defaults was not turned off.'; break }
+                if ($item.PSObject.Properties['AlreadyApplied'] -and $item.AlreadyApplied) { $base.Reason = 'Security Defaults was already off before this run.'; break }
+                $base.Action = 'EnableSecurityDefaults'; $base.Kind = 'TenantSetting'
+                $base.DisplayName = 'Security Defaults'; $base.LiveState = 'disabled'
+                $base.DesiredBody = [ordered]@{ isEnabled = $true }
+                $base.Reason = 'Turns Security Defaults back on. Undone last, after the promotions: Graph refuses while any Conditional Access policy is On, and the run checks first.'
+                $base.Warnings = @('Security Defaults then requires every user to register for MFA again, and blocks legacy authentication.')
+            }
             'CreateGroup' {
                 if (-not $completed -or -not $item.ObjectId) { $base.Reason = 'The group was not created.'; break }
                 $binding = Get-BindingKey $item

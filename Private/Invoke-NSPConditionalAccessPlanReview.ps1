@@ -71,8 +71,7 @@ function Invoke-NSPConditionalAccessPlanReview {
                 [pscustomobject]@{ Label = "[$($item.Decision)] $($item.ItemId): $what$flag"; Value = $item.ItemId; Help = $name }
             })
         $choices += [pscustomobject]@{ Key = 'A'; Label = 'Approve every Pending item listed'; Value = '<all>' }
-        $choices += [pscustomobject]@{ Key = 'D'; Label = 'Done reviewing'; Value = '<done>' }
-        $picked = Read-NSPMenu -Prompt 'Pick an item to read and decide (D when done)' -Choices $choices -CancelLabel 'Done reviewing'
+        $picked = Read-NSPMenu -Prompt 'Pick an item to read and decide (Q when done)' -Choices $choices -CancelLabel 'Done reviewing'
         if ($null -eq $picked -or $picked -eq '<done>') { break }
         if ($picked -eq '<all>') {
             $pendingIds = @($decidable | Where-Object Decision -eq 'Pending' | ForEach-Object { $_.ItemId })

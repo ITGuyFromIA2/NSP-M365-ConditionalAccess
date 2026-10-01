@@ -20,15 +20,14 @@ function Show-NSPConditionalAccessDashboard {
     }
 
     $state = $Session.State
-    $width = [Math]::Min((Get-NSPConsoleWidth), 120)
-    $half = [int][Math]::Floor(($width - 2) / 2)
+    $width = [Math]::Min((Get-NSPConsoleWidth), 200)
     $insight = Get-NSPConditionalAccessDashboardInsight -State $state -Cache $Session.Cache -ConfigRoot $Session.ConfigRoot
 
     Clear-NSPConsole
     $subtitle = if ($state.TenantDomain) { $state.TenantDomain } elseif ($state.TenantId) { $state.TenantId } else { 'no tenant yet: press N' }
     Write-NSPConsoleHeader -Title 'NSP Conditional Access' -Subtitle $subtitle -Width $width
 
-    # Status tiles, two per line.
+    # Status tiles, two to four per line by window width.
     $session = if ($state.Connected) { @("signed in as $($state.Context.Account)", 'Success') }
     elseif ($state.OtherApp) { @('signed in through another app (C to fix)', 'Warning') }
     elseif (-not $state.TenantId) { @('no tenant (N to set one up)', 'Warning') }
@@ -68,27 +67,33 @@ function Show-NSPConditionalAccessDashboard {
         @('MFA setup', @($registration, 'Normal')), @('Coverage', @($coverage, $coverageRole))
         @('Plan', $planText), @('Runs', $runsText)
     )
-    for ($index = 0; $index -lt $tiles.Count; $index += 2) {
+    $perLine = [Math]::Max(2, [Math]::Min(4, [int][Math]::Floor(($width - 2) / 46)))
+    $tileWidth = [int][Math]::Floor(($width - 2) / $perLine)
+    for ($index = 0; $index -lt $tiles.Count; $index += $perLine) {
         $segments = @()
-        foreach ($tile in $tiles[$index], $tiles[$index + 1]) {
+        foreach ($tile in $tiles[$index..([Math]::Min($index + $perLine, $tiles.Count) - 1)]) {
             $segments += , @("  $($tile[0])", 'Muted', 17)
-            $segments += , @($tile[1][0], $tile[1][1], ($half - 17))
+            $segments += , @($tile[1][0], $tile[1][1], ($tileWidth - 17))
         }
         Write-NSPConsoleSegment -Segment $segments
     }
 
-    # Policies, in columns.
+    # Policies, in columns: with each policy's name where the window is wide enough.
     Write-NSPConsoleRule -Title 'Policies' -Width $width
     if ($insight.Problem) { Write-NSPConsoleLine "  Status not available: $($insight.Problem)" -Role Error }
     elseif (-not @($insight.Policies).Count) { Write-NSPConsoleLine '  Shown once there is an inventory and a tenant profile.' -Role Muted }
     else {
-        $columns = [Math]::Max(1, [Math]::Min(3, [int][Math]::Floor(($width - 2) / 38)))
+        $named = $width -ge 150
+        # Columns share the window; a named cell needs about 90 characters to be worth it.
+        $columns = if ($named) { [Math]::Max(1, [Math]::Min(3, [int][Math]::Floor(($width - 2) / 90))) } else { [Math]::Max(1, [Math]::Min(4, [int][Math]::Floor(($width - 2) / 38))) }
+        $cell = [int][Math]::Floor(($width - 2) / $columns)
         $rows = @($insight.Policies)
         for ($index = 0; $index -lt $rows.Count; $index += $columns) {
             $segments = @('  ')
             foreach ($row in $rows[$index..([Math]::Min($index + $columns, $rows.Count) - 1)]) {
                 $segments += , @(($row.Id -replace '^NSP-', ''), 'Strong', 18)
                 $segments += , @($row.Status, $row.Role, 20)
+                if ($named) { $segments += , @($row.Name, 'Muted', ($cell - 41)); $segments += '   ' }
             }
             Write-NSPConsoleSegment -Segment $segments
         }
@@ -97,7 +102,7 @@ function Show-NSPConditionalAccessDashboard {
     # Attention.
     $notes = [System.Collections.Generic.List[object]]::new()
     if ($Session.InventoryProblem) { $notes.Add(@("$($Session.InventoryProblem) Press I to try again.", 'Error')) }
-    $errors =@($insight.Findings | Where-Object Severity -eq 'Error')
+    $errors = @($insight.Findings | Where-Object Severity -eq 'Error')
     $warnings = @($insight.Findings | Where-Object Severity -eq 'Warning')
     foreach ($finding in $errors | Select-Object -First 3) { $notes.Add(@("$($finding.Rule): $($finding.Subject)", 'Error')) }
     if ($errors.Count -gt 3) { $notes.Add(@("$($errors.Count - 3) more problem(s)", 'Error')) }

@@ -39,6 +39,7 @@ BeforeAll {
         param([object[]]$Choice)
         Mock Out-Host { } -ModuleName NSP.M365.ConditionalAccess
         Mock Clear-NSPConsole { } -ModuleName NSP.M365.ConditionalAccess
+        Mock Set-NSPConsoleMaximized { } -ModuleName NSP.M365.ConditionalAccess
         $script:answers = [System.Collections.Generic.Queue[object]]::new()
         foreach ($answer in $Choice) { $script:answers.Enqueue($answer) }
         $next = { if ($script:answers.Count) { $script:answers.Dequeue() } else { $null } }

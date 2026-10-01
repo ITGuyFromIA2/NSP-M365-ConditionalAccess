@@ -64,7 +64,11 @@ function Show-NSPConditionalAccessGuide {
 
     foreach ($family in $families.Keys) {
         $members = @($definitions | Where-Object { $_['Id'] -like "NSP-$family-*" })
-        $travel = @($insight.Policies | Where-Object { $_.Family -eq $family -and $_.Id -notin @($definitions | ForEach-Object { $_['Id'] }) })
+        # Travel policies are generated from the profile's travel entries, not shipped as files.
+        $generated = @()
+        if ($family -eq 'TRAVEL' -and $Session.State.Profile) { $generated = @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $Session.State.Profile) }
+        $known = @(@($definitions) + @($generated) | ForEach-Object { $_['Id'] })
+        $travel = @($insight.Policies | Where-Object { $_.Family -eq $family -and $_.Id -notin $known })
         Clear-NSPConsole
         Write-NSPConsoleHeader -Title "Policy map: $family" -Subtitle ([string]$Session.State.TenantDomain)
         Write-NSPConsoleLine "  $($families[$family])"
@@ -77,8 +81,20 @@ function Show-NSPConditionalAccessGuide {
             foreach ($key in $summary.Keys) { Write-NSPConsoleSegment -Segment @(@(('      {0,-10}' -f $key), 'Muted'), [string]$summary[$key]) }
             Write-NSPConsoleLine "      File      Policies\$($definition['Id']).psd1 (version $($definition['Version']))" -Role Muted
         }
+        if ($family -eq 'TRAVEL') {
+            Write-NSPConsoleLine '  Each country or trip gets its own travel group and block policy. One session policy (NSP-TRAVEL-SESSION-01) covers every active travel group.' -Role Muted
+            Write-NSPConsoleLine ''
+        }
+        foreach ($definition in $generated) {
+            $row = $status[$definition['Id']]
+            $state = if ($row) { @($row.Status, $row.Role) } else { @('unknown (no inventory)', 'Muted') }
+            Write-NSPConsoleSegment -Segment @(@("  $($definition['Id']) ", 'Key'), @("$($definition['Name'])  ", 'Strong'), @("[$($state[0])]", $state[1]))
+            $summary = Get-NSPConditionalAccessDefinitionSummary -Definition $definition -TenantProfile $Session.State.Profile
+            foreach ($key in $summary.Keys) { Write-NSPConsoleSegment -Segment @(@(('      {0,-10}' -f $key), 'Muted'), [string]$summary[$key]) }
+            Write-NSPConsoleLine '      Source    a travel entry in the tenant profile (task: Add travel)' -Role Muted
+        }
         foreach ($row in $travel) { Write-NSPConsoleSegment -Segment @(@("  $($row.Id) ", 'Key'), @("$($row.Name)  ", 'Strong'), @("[$($row.Status)]", $row.Role)) }
-        if ($family -eq 'TRAVEL' -and -not $travel.Count) { Write-NSPConsoleLine '  No travel entries in this tenant. Task: Add travel.' -Role Muted }
+        if ($family -eq 'TRAVEL' -and -not $travel.Count -and -not $generated.Count) { Write-NSPConsoleLine '  No travel entries in this tenant. Task: Add travel.' -Role Muted }
         Write-NSPConsoleLine ''
         $next = Read-NSPConditionalAccessText -Prompt 'Enter for the next family, Q to stop'
         if ($next -and $next -ieq 'Q') { return }

@@ -40,11 +40,21 @@ function Get-NSPConditionalAccessDefinitionSummary {
                 $label = if ($bound) { " ($(@($bound) -join ', '))" } else { '' }
                 "group $name$label"
             }
-            'TravelGroups' { if ($name -eq 'Enforced') { 'travel groups whose travel policy is On' } else { 'travel groups' } }
-            'TravelGroup' { "travel group $name" }
+            'TravelGroups' { if ($name -eq 'Enforced') { 'travel groups whose travel policy is On' } else { 'every active travel group' } }
+            'TravelGroup' {
+                $entry = Get-Value (Get-Value (Get-Value $boundProfile 'Travel') 'Entries') $name
+                $label = @(Get-Value $entry 'Labels') + @(Get-Value $entry 'DefaultName') | Where-Object { $_ } | Select-Object -First 1
+                if ($label) { "travel group $label" } else { "travel group $name" }
+            }
             'Role' { "role $name" }
             'App' { $name }
-            'Country' { if ($name -eq 'Home') { "the home country ($(Get-Value $boundProfile 'HomeCountry'))" } else { "country $name" } }
+            'Country' {
+                if ($name -eq 'Home') { "the home country ($(Get-Value $boundProfile 'HomeCountry'))" }
+                else {
+                    $country = try { ([System.Globalization.RegionInfo]::new($name)).EnglishName } catch { $null }
+                    if ($country) { "$name ($country)" } else { $name }
+                }
+            }
             'Location' { "location $name" }
             'Strength' { if ($name -eq 'TapOnly') { 'a Temporary Access Pass (one-time or multi-use)' } else { "authentication strength $name" } }
             default { $Value }

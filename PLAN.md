@@ -283,18 +283,18 @@ dev tenant; `docs/Operations.md` has the commands.
 | `AuditLog.Read.All` top-up (re-run registration once per tenant) | Live (2026-10-01); the dashboard now signs back in as the tool's app afterwards |
 | Report-only impact and a promotion to On (NSP-ADMIN-MFA-01) | Live (2026-10-01) |
 | Undo of a run | Live (2026-10-01: undo of the NSP-ADMIN-MFA-01 promotion) |
-| Group creation (`_azure`), on-prem script, sync, `BindSyncedGroup` | Pending |
-| Orphan named location cleanup (four US duplicates in the dev tenant) | Pending |
+| Group creation (`_azure`), on-prem script, sync, `BindSyncedGroup` | `_azure` creation live (2026-10-01: MFACatchAll, ExternalRegistration); on-prem script, sync and `BindSyncedGroup` pending |
+| Orphan named location cleanup (four US duplicates in the dev tenant) | Live (2026-10-01: all four deleted) |
 | Travel: country entry end to end, then retirement | Pending |
 | Lowercase `days`/`hours` sign-in frequency (NSP-TRAVEL-SESSION-01 writes `hours`) | Pending |
 | Coverage interactive (cloud and AD sides) | Pending |
 | Scheduled coverage: coverage app, certificate, task, one held and one normal run | Pending |
 | E-mailed report via Exchange RBAC for Applications | Pending |
 | Windows PowerShell 5.1 at run time (the scheduled task uses it) | Pending; offline tests import under 5.1 and run under 7 |
-| Inventory memberships (`transitiveMemberOf` for breakglass and referenced users) | Pending; the 2026-10-01 client inventory predates it |
-| Inventory of custom authentication strengths and the Temporary Access Pass settings (may need more than `Policy.Read.All`; a read failure is reported, not thrown) | Pending |
+| Inventory memberships (`transitiveMemberOf` for breakglass and referenced users) | Live (2026-10-01, dev tenant) |
+| Inventory of custom authentication strengths and the Temporary Access Pass settings | Live (2026-10-01, dev tenant): readable with the existing scopes |
 | Travel import and adoption of the imported policies (second client tenant) | Offline against its 2026-10-01 inventory; not run |
-| TAP-only strength create/bind, NSP-BASE-REG-02/03 create and promote, Disabled promotion | Pending |
+| TAP-only strength create/bind, NSP-BASE-REG-02/03 create and promote, Disabled promotion | Strength create and bind live (2026-10-01); REG-03 create, promotion (TAP is disabled in the dev tenant), and Disabled promotion pending |
 
 ## Draft policy codes (from the legacy set)
 

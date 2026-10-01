@@ -32,7 +32,7 @@ function Start-NSPConditionalAccess {
         [string]$ConfigRoot
     )
 
-    Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console' -MinimumVersion '0.1.1'
+    Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console' -MinimumVersion '0.1.1' -Reload
     Import-NSPM365Graph
     # The dashboard is laid out for a large window; maximize it (best effort, never fails).
     Set-NSPConsoleMaximized
@@ -61,7 +61,9 @@ function Start-NSPConditionalAccess {
             Write-NSPConsoleLine '  No tenant is set up on this computer yet. N walks through it: register the tool''s app, sign in, take an inventory, and build the profile.'
             Write-NSPConsoleLine ''
         }
-        $choices = @($known | Sort-Object TenantDomain | ForEach-Object { [pscustomobject]@{ Label = "$($_.TenantDomain)  ($($_.TenantId))"; Value = $_.TenantId } }) +
+        # Domains padded to the longest, so the tenant IDs line up in a column.
+        $domainWidth = (@($known | ForEach-Object { ([string]$_.TenantDomain).Length }) + 10 | Measure-Object -Maximum).Maximum + 6
+        $choices = @($known | Sort-Object TenantDomain | ForEach-Object { [pscustomobject]@{ Label = ([string]$_.TenantDomain).PadRight($domainWidth) + "Tenant ID: $($_.TenantId)"; Value = $_.TenantId } }) +
         [pscustomobject]@{ Key = 'N'; Label = 'New tenant (set the tool up in another client)'; Value = '<new>' }
         Read-NSPMenu -Prompt 'Tenant' -Choices $choices -CancelLabel 'Quit'
     }

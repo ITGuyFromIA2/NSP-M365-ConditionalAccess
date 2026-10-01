@@ -6,16 +6,19 @@ function Import-NSPToolkitModule {
         These modules are not RequiredModules entries, so this module still imports on a bare host
         and its offline functions work without them. With -MinimumVersion, an installed copy older
         than that is passed over for the sibling checkout, and a loaded older copy is replaced.
+        -Reload imports it again even when loaded, so a long-lived session picks up changes in a
+        checkout whose version number has not moved.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$SiblingFolder,
-        [version]$MinimumVersion
+        [version]$MinimumVersion,
+        [switch]$Reload
     )
 
     $loaded = Get-Module -Name $Name | Sort-Object Version -Descending | Select-Object -First 1
-    if ($loaded -and (-not $MinimumVersion -or $loaded.Version -ge $MinimumVersion)) { return }
+    if ($loaded -and -not $Reload -and (-not $MinimumVersion -or $loaded.Version -ge $MinimumVersion)) { return }
     $installed = Get-Module -ListAvailable -Name $Name | Where-Object { -not $MinimumVersion -or $_.Version -ge $MinimumVersion } |
         Sort-Object Version -Descending | Select-Object -First 1
     $sibling = Join-Path (Split-Path -Parent $script:ModuleRoot) "$SiblingFolder\$Name.psd1"

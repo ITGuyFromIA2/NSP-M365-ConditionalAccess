@@ -28,7 +28,7 @@ function Show-NSPConditionalAccessDashboard {
     Write-NSPConsoleHeader -Title 'NSP Conditional Access' -Subtitle $subtitle -Width $width
 
     # Status tiles, two to four per line by window width.
-    $session = if ($state.Connected) { @("signed in as $($state.Context.Account)", 'Success') }
+    $session = if ($state.Connected) { @([string]$state.Context.Account, 'Success') }
     elseif ($state.OtherApp) { @('signed in through another app (C to fix)', 'Warning') }
     elseif (-not $state.TenantId) { @('no tenant (N to set one up)', 'Warning') }
     elseif (-not $state.Registered) { @('tool not registered here (C)', 'Warning') }
@@ -79,6 +79,7 @@ function Show-NSPConditionalAccessDashboard {
     }
 
     # Policies, in columns: with each policy's name where the window is wide enough.
+    Write-NSPConsoleLine ''
     Write-NSPConsoleRule -Title 'Policies' -Width $width
     if ($insight.Problem) { Write-NSPConsoleLine "  Status not available: $($insight.Problem)" -Role Error }
     elseif (-not @($insight.Policies).Count) { Write-NSPConsoleLine '  Shown once there is an inventory and a tenant profile.' -Role Muted }
@@ -113,6 +114,7 @@ function Show-NSPConditionalAccessDashboard {
     }
     if ($state.Inventory -and $state.InventoryAge.TotalHours -ge 24 -and -not $state.Connected) { $notes.Add(@('The inventory is old; sign in (C) and a fresh one is taken.', 'Warning')) }
     if ($notes.Count) {
+        Write-NSPConsoleLine ''
         Write-NSPConsoleRule -Title 'Needs attention ("Check tenant health" explains each)' -Width $width -Role Warning
         foreach ($note in $notes) { Write-NSPConsoleSegment -Segment @(@('  ! ', $note[1]), $note[0]) }
     }

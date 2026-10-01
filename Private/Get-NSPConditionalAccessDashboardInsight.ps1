@@ -62,7 +62,7 @@ function Get-NSPConditionalAccessDashboardInsight {
                 $family = if ($id -match '^NSP-([A-Z0-9]+)-') { $Matches[1] } else { 'OTHER' }
                 [pscustomobject]@{
                     Id = $id
-                    Name = if ($names.ContainsKey($id)) { $names[$id] } else { $item.DisplayName }
+                    Name = if ($names.ContainsKey($id)) { $names[$id] } else { [string]$item.DisplayName -replace '^NSP-[A-Z0-9]+(-[A-Z0-9]+)*-\d{2}\s+', '' }
                     Family = $family
                     Status = $status
                     Role = $role

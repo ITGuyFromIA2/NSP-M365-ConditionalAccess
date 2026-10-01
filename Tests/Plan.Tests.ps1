@@ -87,7 +87,7 @@ Describe 'New-NSPConditionalAccessDeploymentPlan on the dev tenant' {
         $pending.Decision | Should -Be 'NotActionable'
         @($script:plan.Unmanaged | ForEach-Object DisplayName) | Should -Be @('policy-002', 'policy-003')
         @($script:plan.TemplatePolicies).Count | Should -Be 2
-        @($script:plan.PreflightErrors).Count | Should -Be 2
+        @($script:plan.PreflightErrors).Count | Should -Be 1 -Because 'only the All-users block reaches breakglass (see DevTenant.Tests)'
     }
 
     It 'makes only tenant-changing items decidable, all Pending' {

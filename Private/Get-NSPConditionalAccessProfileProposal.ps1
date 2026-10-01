@@ -9,8 +9,10 @@ function Get-NSPConditionalAccessProfileProposal {
         breakglass-named user, each with a suggested category. Sync-role members are
         ServiceAccount. Names like breakglass or emergency are BreakGlass. Anything else is Review.
 
-        Groups: per slot, candidates matching the slot pattern (excluding _azure companions), a
-        proposal only when exactly one matches, and the '<name>_azure' companion when present.
+        Groups: per slot, candidates matching a slot pattern (excluding _azure companions), plus
+        the group a live policy uses for that slot (the policy carrying one of the definition's
+        legacy names, compared by name key). That used group is the proposal; otherwise a single
+        candidate is. The '<name>_azure' companion is attached when present.
 
         Countries: for the home country and every {Country:<ISO>} in the definitions, the
         single-country named locations. The proposal is the one policies reference. If none is
@@ -66,8 +68,40 @@ function Get-NSPConditionalAccessProfileProposal {
 
     # Groups
     $groups = @(Get-List $Inventory 'Groups')
+    $groupById = @{}
+    foreach ($group in $groups) { $groupById[[string](Get-Value $group 'id')] = $group }
+
+    # Evidence from the live policies: when a definition's only group in a list is a slot, and the
+    # live policy with one of its legacy names has exactly one group there (not counting its
+    # _azure companion), that group is what the tenant uses for the slot, whatever its name.
+    $evidence = @{}
+    $livePolicies = @(Get-List $Inventory 'Policies' | Where-Object { -not (Get-Value $_ 'templateId') })
+    foreach ($def in $Definition) {
+        $keys = @($def['LegacyNames'] | Where-Object { $_ } | ForEach-Object { ConvertTo-NSPConditionalAccessNameKey $_ })
+        if (-not $keys.Count -or $def['Users'] -isnot [System.Collections.IDictionary]) { continue }
+        $live = @($livePolicies | Where-Object { (ConvertTo-NSPConditionalAccessNameKey ([string](Get-Value $_ 'displayName'))) -in $keys })
+        if ($live.Count -ne 1) { continue }
+        foreach ($pair in @(@('IncludeGroups', 'includeGroups'), @('ExcludeGroups', 'excludeGroups'))) {
+            $references = @($def['Users'][$pair[0]] | Where-Object { $_ })
+            if ($references.Count -ne 1 -or $references[0] -notmatch '^\{Group:(?<slot>[^}]+)\}$') { continue }
+            $slotName = $Matches.slot
+            $ids = @(Get-List (Get-Value (Get-Value $live[0] 'conditions') 'users') $pair[1] | Where-Object {
+                    $group = $groupById[[string]$_]
+                    -not $group -or [string](Get-Value $group 'displayName') -notlike '*_azure'
+                })
+            if ($ids.Count -eq 1 -and $groupById.ContainsKey([string]$ids[0])) {
+                $evidence[$slotName] = [pscustomobject]@{ Group = $groupById[[string]$ids[0]]; Policy = Get-Value $live[0] 'displayName' }
+            }
+        }
+    }
+
     $slots = foreach ($slot in Get-NSPConditionalAccessGroupSlot) {
-        $matched = @($groups | Where-Object { (Get-Value $_ 'displayName') -like $slot.Pattern -and (Get-Value $_ 'displayName') -notlike '*_azure' })
+        $matched = @($groups | Where-Object {
+                $name = [string](Get-Value $_ 'displayName')
+                $name -notlike '*_azure' -and @($slot.Patterns | Where-Object { $name -like $_ }).Count
+            })
+        $proof = $evidence[$slot.Slot]
+        if ($proof -and -not @($matched | Where-Object { (Get-Value $_ 'id') -eq (Get-Value $proof.Group 'id') }).Count) { $matched += $proof.Group }
         $candidates = @($matched | ForEach-Object {
                 $name = Get-Value $_ 'displayName'
                 $companions = @($groups | Where-Object { (Get-Value $_ 'displayName') -eq "$($name)_azure" })
@@ -75,17 +109,21 @@ function Get-NSPConditionalAccessProfileProposal {
                     Id = Get-Value $_ 'id'
                     DisplayName = $name
                     Synced = [bool](Get-Value $_ 'onPremisesSyncEnabled')
+                    UsedBy = if ($proof -and (Get-Value $_ 'id') -eq (Get-Value $proof.Group 'id')) { $proof.Policy } else { $null }
                     Companion = if ($companions.Count -eq 1) {
                         [pscustomobject]@{ Id = Get-Value $companions[0] 'id'; DisplayName = Get-Value $companions[0] 'displayName' }
                     } else { $null }
                 }
             })
+        # The group a matching live policy uses wins over name matches.
+        $used = @($candidates | Where-Object UsedBy)
+        $proposal = if ($used.Count -eq 1) { $used[0] } elseif ($candidates.Count -eq 1) { $candidates[0] } else { $null }
         [pscustomobject]@{
             Slot = $slot.Slot
             DefaultName = $slot.DefaultName
             Candidates = $candidates
-            Proposal = if ($candidates.Count -eq 1) { $candidates[0] } else { $null }
-            Status = switch ($candidates.Count) { 0 { 'Missing' } 1 { 'Proposed' } default { 'Ambiguous' } }
+            Proposal = $proposal
+            Status = if (-not $candidates.Count) { 'Missing' } elseif ($proposal) { 'Proposed' } else { 'Ambiguous' }
         }
     }
 

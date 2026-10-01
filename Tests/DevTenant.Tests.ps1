@@ -17,15 +17,16 @@ Describe 'Dev tenant fixture' {
         $summary = @{}
         foreach ($group in $findings | Group-Object Rule) { $summary[$group.Name] = $group.Count }
 
-        $summary['LockoutRisk'] | Should -Be 2
-        $summary['BreakGlassNotExcluded'] | Should -Be 2
+        # The live run (before memberships were inventoried) also flagged the group-scoped
+        # policies. The new breakglass account is in no group, so only the All-users block counts.
+        $summary['LockoutRisk'] | Should -Be 1
         $summary['ServiceAccountNotExcluded'] | Should -Be 1
         $summary['MissingApplication'] | Should -Be 1
         $summary['MissingGroupSlot'] | Should -Be 2
         $summary['OrphanNamedLocation'] | Should -Be 4
         $summary['TemplatePolicy'] | Should -Be 2
         @($findings | Where-Object { $_.Rule -notin $summary.Keys }).Count | Should -Be 0
-        @($summary.Keys).Count | Should -Be 7 -Because 'no other rule fires on this tenant'
+        @($summary.Keys).Count | Should -Be 6 -Because 'no other rule fires on this tenant'
 
         ($findings | Where-Object Rule -eq 'LockoutRisk').Subject | Should -Contain 'Only Allow Access from USA'
     }

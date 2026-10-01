@@ -10,6 +10,7 @@ function Get-NSPConditionalAccessTravelEntry {
         Expired and RetireRequested entries get no travel policy definition; the planner retires
         their policy in the safe order instead (see New-NSPConditionalAccessDeploymentPlan).
         Policy Ids: NSP-TRAVEL-<ISO>-01 for a country, NSP-TRAVEL-TRIP-<NN> for a trip.
+        ImportedPolicyId: the live policy Import-NSPConditionalAccessTravel found for the entry.
     #>
     [CmdletBinding()]
     param(
@@ -36,6 +37,7 @@ function Get-NSPConditionalAccessTravelEntry {
             Status = $status
             Ids = @(Get-NSPConditionalAccessMapValue $entry 'Ids' | Where-Object { $_ })
             DefaultName = Get-NSPConditionalAccessMapValue $entry 'DefaultName'
+            ImportedPolicyId = Get-NSPConditionalAccessMapValue $entry 'ImportedPolicyId'
             PolicyId = if ($kind -eq 'Trip') { "NSP-TRAVEL-$key" } else { "NSP-TRAVEL-$key-01" }
         }
     }

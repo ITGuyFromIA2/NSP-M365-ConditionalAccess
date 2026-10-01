@@ -7,12 +7,13 @@ function Test-NSPConditionalAccessTenant {
 
         Error:
           - ProfileTenantMismatch: the profile and inventory are from different tenants.
-          - LockoutRisk: an enabled policy with a block control does not exclude every breakglass account.
+          - LockoutRisk: an enabled block policy applies to a breakglass account and does not exclude it.
           - BreakGlassDisabled: a breakglass account is disabled.
         Warning:
-          - BreakGlassNotExcluded: an enabled non-block policy does not exclude every breakglass account.
-          - BreakGlassUnverified / BreakGlassSynced: a breakglass account is absent from the
-            inventory, or synced from on-premises (breakglass should be cloud-only).
+          - BreakGlassNotExcluded: an enabled non-block policy applies to breakglass and does not exclude it.
+          - BreakGlassUnverified: a breakglass account is absent from the inventory, or a policy is
+            scoped by groups or roles and the inventory has no memberships to decide it.
+          - BreakGlassSynced: a breakglass account is synced from on-premises (it should be cloud-only).
           - ServiceAccountNotExcluded: an enabled policy that includes All users does not exclude a service account.
           - StaleExclusion: a policy excludes a user that no longer exists.
           - MissingApplication / AmbiguousApplication: an application named by a definition is not resolvable.
@@ -21,8 +22,12 @@ function Test-NSPConditionalAccessTenant {
           - MissingGroupSlot / MissingCountry: the planner will propose creating it.
           - TemplatePolicy: Microsoft-managed or template-based; excluded from adoption and drift.
 
-        Exclusions made through groups (a breakglass account in an excluded group) are not
-        evaluated. Only direct user exclusions count.
+          - BreakGlassExcludedByGroup: breakglass is excluded only through a group or role.
+
+        A policy reaches breakglass through All users, the account itself, or a group or active
+        role it belongs to (the inventory's transitive Memberships). A policy scoped only to
+        groups that breakglass is not in cannot lock it out and is not reported. Eligible (PIM)
+        roles are not memberships until activated.
     .EXAMPLE
         Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile .\Config\Local\TenantProfiles\<tenant>.json
     #>
@@ -80,6 +85,24 @@ function Test-NSPConditionalAccessTenant {
         }
     }
 
+    # Whether a policy reaches a breakglass account: directly, or through a group or an active role
+    # (inventory Memberships). Without membership data, group and role scopes cannot be decided.
+    $memberships = Get-Value $Inventory 'Memberships'
+    function Test-Reach {
+        # Returns 'Yes', 'No', or 'Unknown' for one account and one side (include or exclude).
+        param([string]$Id, $Users, [string]$Side)
+        $direct = @(Get-List $Users "$($Side)Users")
+        if ($direct -contains $Id -or ($Side -eq 'include' -and $direct -contains 'All')) { return 'Yes' }
+        $groupIds = @(Get-List $Users "$($Side)Groups")
+        $roleIds = @(Get-List $Users "$($Side)Roles")
+        if (-not ($groupIds.Count + $roleIds.Count)) { return 'No' }
+        $member = Get-Value $memberships $Id
+        if ($null -eq $member) { return 'Unknown' }
+        if (@($groupIds | Where-Object { $_ -in @(Get-List $member 'Groups') }).Count -or
+            @($roleIds | Where-Object { $_ -in @(Get-List $member 'Roles') }).Count) { return 'Yes' }
+        'No'
+    }
+
     foreach ($policy in Get-List $Inventory 'Policies') {
         $name = Get-Value $policy 'displayName'
         if (Get-Value $policy 'templateId') {
@@ -89,15 +112,29 @@ function Test-NSPConditionalAccessTenant {
         if ((Get-Value $policy 'state') -ne 'enabled') { continue }
         $users = Get-Value (Get-Value $policy 'conditions') 'users'
         $excluded = @(Get-List $users 'excludeUsers')
-        $missingBreakGlass = @($breakGlassIds | Where-Object { $_ -notin $excluded })
-        if ($missingBreakGlass.Count) {
-            $controls = @(Get-List (Get-Value $policy 'grantControls') 'builtInControls')
-            $who = ($missingBreakGlass | ForEach-Object { Get-Label $_ }) -join ', '
-            if ($controls -contains 'block') {
-                Add-Finding Error LockoutRisk $name "Enabled block policy does not exclude breakglass: $who."
-            } else {
-                Add-Finding Warning BreakGlassNotExcluded $name "Enabled policy does not exclude breakglass: $who."
+        $isBlock = @(Get-List (Get-Value $policy 'grantControls') 'builtInControls') -contains 'block'
+        $reached = [System.Collections.Generic.List[string]]::new()
+        $unknown = [System.Collections.Generic.List[string]]::new()
+        $byGroup = [System.Collections.Generic.List[string]]::new()
+        foreach ($id in $breakGlassIds) {
+            $include = Test-Reach $id $users 'include'
+            if ($include -eq 'No') { continue }
+            $exclude = Test-Reach $id $users 'exclude'
+            if ($exclude -eq 'Yes') {
+                if ($excluded -notcontains $id) { $byGroup.Add((Get-Label $id)) }
+                continue
             }
+            if ($include -eq 'Yes' -and $exclude -eq 'No') { $reached.Add((Get-Label $id)) } else { $unknown.Add((Get-Label $id)) }
+        }
+        if ($reached.Count) {
+            if ($isBlock) { Add-Finding Error LockoutRisk $name "Enabled block policy applies to breakglass and does not exclude it: $($reached -join ', ')." }
+            else { Add-Finding Warning BreakGlassNotExcluded $name "Enabled policy applies to breakglass and does not exclude it: $($reached -join ', ')." }
+        }
+        if ($unknown.Count) {
+            Add-Finding Warning BreakGlassUnverified $name "Policy is scoped by groups or roles and the inventory has no memberships for $($unknown -join ', '); take a new inventory to check whether it applies."
+        }
+        if ($byGroup.Count) {
+            Add-Finding Info BreakGlassExcludedByGroup $name "Breakglass is excluded only through a group or role ($($byGroup -join ', ')); removing it from that group would expose it."
         }
         if (@(Get-List $users 'includeUsers') -contains 'All') {
             $missingService = @($serviceIds | Where-Object { $_ -notin $excluded })

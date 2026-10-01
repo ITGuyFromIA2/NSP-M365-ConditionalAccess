@@ -35,6 +35,13 @@ BeforeAll {
             if ($Method -ne 'GET') { throw "Inventory must not write: $Method $Uri" }
             $decoded = [uri]::UnescapeDataString($Uri) -replace '^v1\.0/', ''
             $path = $decoded -replace '\?.*$', ''
+            if ($path -match '^users/([^/]+)/transitiveMemberOf$') {
+                if ($Matches[1] -ne 'u-1') { return @{ value = @() } }
+                return @{ value = @(
+                        @{ '@odata.type' = '#microsoft.graph.group'; id = 'g-1' }
+                        @{ '@odata.type' = '#microsoft.graph.directoryRole'; id = 'role-instance'; roleTemplateId = '62e90394-69f5-4237-9190-012177145e10' }
+                    ) }
+            }
             if ($path -match '^users/(.+)$') {
                 if ($people.ContainsKey($Matches[1])) { return $people[$Matches[1]] }
                 throw "Request_ResourceNotFound: Resource '$($Matches[1])' does not exist"
@@ -85,6 +92,10 @@ Describe 'Get-NSPConditionalAccessInventory' {
         @($inventory.Policies).Count | Should -Be 2
         @($inventory.Groups).Count | Should -Be 2 -Because 'duplicate group names are kept for review, not collapsed'
         @($inventory.BreakGlassCandidates).Count | Should -Be 1
+        $inventory.Memberships['u-1'].Groups | Should -Be @('g-1')
+        $inventory.Memberships['u-1'].Roles | Should -Be @('62e90394-69f5-4237-9190-012177145e10')
+        @($inventory.Memberships['11111111-1111-1111-1111-111111111111'].Groups).Count | Should -Be 0
+        $inventory.Memberships.Contains('33333333-3333-3333-3333-333333333333') | Should -BeFalse -Because 'a deleted user has no memberships to read'
         @((Get-NSPGraphTransport).CallLog | Where-Object Method -ne 'GET').Count | Should -Be 0
     }
 

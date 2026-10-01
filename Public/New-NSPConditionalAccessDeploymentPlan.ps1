@@ -17,7 +17,8 @@ function New-NSPConditionalAccessDeploymentPlan {
           - PendingPrerequisite: waits on prerequisite items; re-plan after they run. A live policy
             with one of its LegacyNames is reserved for it and noted.
           - For resolvable definitions, the matching order is: the ownership record (object ID),
-            exact canonical content, a LegacyNames display-name match, then similarity (score of
+            exact canonical content, a LegacyNames display-name match (compared by name key, so
+            "NSP - " and "Pre - " prefixes and parenthetical notes do not matter), then similarity (score of
             at least 0.75 and at least 0.1 ahead of the runner-up). Each live policy is claimed at
             most once. Template-based (Microsoft-managed) policies are never candidates.
           - Owned: NoChange, UpdateInPlace (definition changed, live unchanged since applied), or
@@ -78,6 +79,7 @@ function New-NSPConditionalAccessDeploymentPlan {
             DisplayName = Get-Value $policy 'displayName'
             State = Get-Value $policy 'state'
             TemplateId = Get-Value $policy 'templateId'
+            NameKey = ConvertTo-NSPConditionalAccessNameKey ([string](Get-Value $policy 'displayName'))
             Canonical = $canonical
             Hash = Get-NSPConditionalAccessPolicyHash -Canonical $canonical
             ClaimedBy = $null
@@ -104,6 +106,21 @@ function New-NSPConditionalAccessDeploymentPlan {
     $enforcedTravelIds = @(foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) {
             $record = $ownership[$travel.PolicyId]
             $live = if ($record) { $liveById[[string]$record.ObjectId] } else { $null }
+            if ($live -and $live.State -eq 'enabled') { $travel.Ids }
+        })
+    # Travel policies found by Import-NSPConditionalAccessTravel are reserved for their travel
+    # definition until it owns them. An enabled imported policy already restricts its group.
+    $imports = @{}
+    $importIds = @(foreach ($travel in $travelEntries) { if ($travel.ImportedPolicyId) { @{ Id = $travel.PolicyId; LiveId = $travel.ImportedPolicyId } } })
+    $sessionImport = Get-Value (Get-Value $TenantProfile 'Travel') 'ImportedSessionPolicyId'
+    if ($sessionImport) { $importIds += @{ Id = 'NSP-TRAVEL-SESSION-01'; LiveId = $sessionImport } }
+    foreach ($import in $importIds) {
+        if ($ownership.ContainsKey($import.Id)) { continue }
+        $live = $liveById[[string]$import.LiveId]
+        if ($live -and -not $live.ClaimedBy) { $live.ClaimedBy = $import.Id; $imports[$import.Id] = $live }
+    }
+    $enforcedTravelIds = @($enforcedTravelIds) + @(foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) {
+            $live = $imports[$travel.PolicyId]
             if ($live -and $live.State -eq 'enabled') { $travel.Ids }
         })
     $resolveDirectory = @{
@@ -238,6 +255,7 @@ function New-NSPConditionalAccessDeploymentPlan {
         $id = $def['Id']
         $displayName = "$id $($def['Name'])"
         $legacyNames = @($def['LegacyNames'] | Where-Object { $_ })
+        $legacyKeys = @($legacyNames | ForEach-Object { ConvertTo-NSPConditionalAccessNameKey $_ })
         $blocked = [System.Collections.Generic.List[string]]::new()
         $missing = [System.Collections.Generic.List[object]]::new()
         foreach ($reference in Get-NSPConditionalAccessDefinitionReference -Definition $def) {
@@ -283,11 +301,13 @@ function New-NSPConditionalAccessDeploymentPlan {
                 DefinitionId = $id; DisplayName = $displayName; DependsOn = $dependsOn
                 Reason = "Waits on $($dependsOn -join ', '). Re-plan after they run."
             }
-            $legacy = @($candidates | Where-Object { -not $_.ClaimedBy -and $_.DisplayName -in $legacyNames })
+            $legacy = @($candidates | Where-Object { -not $_.ClaimedBy -and $_.NameKey -in $legacyKeys })
+            $how = 'has a legacy name for this definition'
+            if ($imports.ContainsKey($id)) { $legacy = @($imports[$id]); $how = 'was imported for this definition' }
             if ($legacy.Count -eq 1) {
                 $legacy[0].ClaimedBy = $id
                 $item.LiveObjectId = $legacy[0].Id; $item.LiveDisplayName = $legacy[0].DisplayName; $item.LiveState = $legacy[0].State
-                $item.Reason += " Live policy '$($legacy[0].DisplayName)' has a legacy name for this definition and is reserved for adoption."
+                $item.Reason += " Live policy '$($legacy[0].DisplayName)' $how and is reserved for adoption."
             }
             $policyItems[$id] = $item
             continue
@@ -296,7 +316,7 @@ function New-NSPConditionalAccessDeploymentPlan {
         $body = Resolve-NSPConditionalAccessPolicy -Definition $def -TenantProfile $TenantProfile -Directory $resolveDirectory
         $canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $body
         $resolved.Add([pscustomobject]@{
-                Id = $id; DisplayName = $displayName; LegacyNames = $legacyNames; Definition = $def
+                Id = $id; DisplayName = $displayName; LegacyNames = $legacyNames; LegacyKeys = $legacyKeys; Definition = $def
                 Body = $body; Canonical = $canonical; Hash = Get-NSPConditionalAccessPolicyHash -Canonical $canonical
                 Match = $null; Confidence = $null; Score = $null; Conflict = $null
             })
@@ -308,12 +328,14 @@ function New-NSPConditionalAccessDeploymentPlan {
             $live = $liveById[[string]$ownership[$entry.Id].ObjectId]
             if ($live) { $live.ClaimedBy = $entry.Id; $entry.Match = $live; $entry.Confidence = 'Owned' }
             else { $entry.Confidence = 'OwnedMissing' }
+        } elseif ($imports.ContainsKey($entry.Id)) {
+            $entry.Match = $imports[$entry.Id]; $entry.Confidence = 'Imported'
         }
     }
     foreach ($stage in 'Exact', 'LegacyName') {
         foreach ($entry in @($resolved | Where-Object { -not $_.Confidence })) {
             $found = @($candidates | Where-Object {
-                    -not $_.ClaimedBy -and $(if ($stage -eq 'Exact') { $_.Hash -eq $entry.Hash } else { $_.DisplayName -in $entry.LegacyNames })
+                    -not $_.ClaimedBy -and $(if ($stage -eq 'Exact') { $_.Hash -eq $entry.Hash } else { $_.NameKey -in $entry.LegacyKeys })
                 })
             if ($found.Count -eq 1) { $found[0].ClaimedBy = $entry.Id; $entry.Match = $found[0]; $entry.Confidence = $stage }
             elseif ($found.Count -gt 1) { $entry.Confidence = 'Conflict'; $entry.Conflict = "Several live policies match ($stage): $(($found | ForEach-Object DisplayName) -join ', ')." }
@@ -339,6 +361,12 @@ function New-NSPConditionalAccessDeploymentPlan {
 
     # --- Actions -------------------------------------------------------------------------------
     $schema = Get-NSPConditionalAccessDefinitionSchema
+    $livePolicyById = @{}
+    foreach ($policy in $livePolicies) { $livePolicyById[[string](Get-Value $policy 'id')] = $policy }
+    $groupNames = @{}
+    foreach ($group in Get-List $Inventory 'Groups') { $groupNames[[string](Get-Value $group 'id')] = [string](Get-Value $group 'displayName') }
+    $userNames = @{}
+    foreach ($user in Get-List $Inventory 'ReferencedUsers') { if (Get-Value $user 'UserPrincipalName') { $userNames[[string](Get-Value $user 'Id')] = [string](Get-Value $user 'UserPrincipalName') } }
     foreach ($entry in $resolved) {
         $live = $entry.Match
         $extra = @{ DefinitionId = $entry.Id; DisplayName = $entry.DisplayName; Confidence = $entry.Confidence; DesiredHash = $entry.Hash }
@@ -365,6 +393,16 @@ function New-NSPConditionalAccessDeploymentPlan {
             } else {
                 $action = 'AdoptOrReview'
                 $extra.Reason = "Existing policy '$($live.DisplayName)' matches by $($entry.Confidence). Approving adopts it, updates it to the definition$(if ($renamed) { ", and renames it to '$($entry.DisplayName)'" }). State stays $($live.State)."
+            }
+            # Removing an exclusion from a block policy blocks people; name them in the reason.
+            if (@(Get-List (Get-Value $entry.Body 'grantControls') 'builtInControls') -contains 'block' -and $action -ne 'NoChange') {
+                $liveUsers = Get-Value (Get-Value $livePolicyById[$live.Id] 'conditions') 'users'
+                $desiredUsers = Get-Value (Get-Value $entry.Body 'conditions') 'users'
+                $lost = @(
+                    @(Get-List $liveUsers 'excludeGroups' | Where-Object { $_ -notin @(Get-List $desiredUsers 'excludeGroups') } | ForEach-Object { if ($groupNames.ContainsKey([string]$_)) { "group '$($groupNames[[string]$_])'" } else { "group $_" } })
+                    @(Get-List $liveUsers 'excludeUsers' | Where-Object { $_ -notin @(Get-List $desiredUsers 'excludeUsers') } | ForEach-Object { if ($userNames.ContainsKey([string]$_)) { "user '$($userNames[[string]$_])'" } else { "user $_" } })
+                )
+                if ($lost.Count) { $extra.Reason += " Approving removes these exclusions from a block policy, so they become blocked by it: $($lost -join ', ')." }
             }
         } elseif ($entry.Confidence -eq 'Conflict') {
             $action = 'Conflict'

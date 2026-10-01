@@ -170,6 +170,19 @@ function Get-NSPConditionalAccessDashboardMenu {
                         if ($rows.Count) { $rows | Format-Table UserPrincipalName, Entries, Message -Wrap | Out-Host } else { Write-NSPConsoleLine 'No traveler is in more than one travel group.' -Role Success }
                     }
                 }
+                @{ Id = 'ImportTravel'; Label = 'Import existing per-country travel policies'; Action = {
+                        param($s)
+                        Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
+                        # A -WhatIf pass shows what would be recorded; nothing is saved until confirmed.
+                        $wanted = @(Import-NSPConditionalAccessTravel -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -WhatIf)
+                        if (-not $wanted.Count) { Write-NSPConsoleLine 'No travel policies found to import.' -Role Muted; return }
+                        $wanted | Format-Table Result, Policy, Key, Group, Notes -Wrap | Out-Host
+                        if (@($wanted | Where-Object Result -eq 'Imported').Count -and (Read-NSPConfirm -Prompt 'Record the imported entries in the tenant profile?')) {
+                            Import-NSPConditionalAccessTravel -Inventory $s.State.Inventory.FullName -TenantProfile $s.State.ProfilePath -Confirm:$false | Out-Null
+                            Write-NSPConsoleLine 'Recorded. Next: Deploy policies > Plan, review, and run (the imported policies show as AdoptOrReview).' -Role Success
+                        }
+                    }
+                }
                 @{ Id = 'AddCountry'; Label = 'Allow a country (standing travel group)'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile

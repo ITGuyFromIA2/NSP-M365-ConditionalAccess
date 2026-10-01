@@ -35,10 +35,11 @@ BeforeAll {
     }
 
     function Get-TestPolicy {
-        param([string]$Name, [string]$State = 'enabled', [string[]]$Exclude = @(), [string[]]$Include = @('All'), [string[]]$Controls = @('mfa'), [string]$TemplateId)
+        param([string]$Name, [string]$State = 'enabled', [string[]]$Exclude = @(), [string[]]$Include = @('All'), [string[]]$Controls = @('mfa'), [string]$TemplateId,
+            [string[]]$IncludeGroups = @(), [string[]]$ExcludeGroups = @(), [string[]]$IncludeRoles = @())
         @{
             displayName = $Name; state = $State; templateId = $TemplateId
-            conditions = @{ users = @{ includeUsers = $Include; excludeUsers = $Exclude } }
+            conditions = @{ users = @{ includeUsers = $Include; excludeUsers = $Exclude; includeGroups = $IncludeGroups; excludeGroups = $ExcludeGroups; includeRoles = $IncludeRoles } }
             grantControls = @{ operator = 'OR'; builtInControls = $Controls }
         }
     }
@@ -62,6 +63,27 @@ Describe 'Test-NSPConditionalAccessTenant' {
         $risk[0].Subject | Should -Be 'Internal only'
         $risk[0].Message | Should -Match 'breakglass01'
         $findings[0].Severity | Should -Be 'Error'
+    }
+
+    It 'judges group- and role-scoped policies by breakglass memberships' {
+        $inventory = Get-TestInventory -Policies @(
+            Get-TestPolicy 'Travel FR' -Include @() -IncludeGroups 'g-travel' -Controls 'block'
+            Get-TestPolicy 'Internal only' -Include @() -IncludeGroups 'g-internal' -Controls 'block'
+            Get-TestPolicy 'Admins blocked' -Include @() -IncludeRoles 'role-ga' -Controls 'block'
+            Get-TestPolicy 'Excluded by group' -Controls 'block' -ExcludeGroups 'g-emergency'
+        )
+        $inventory | Add-Member -NotePropertyName Memberships -NotePropertyValue @{ 'u-bg' = @{ Groups = @('g-internal', 'g-emergency'); Roles = @('role-ga') } }
+        $findings = Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile)
+        @((Get-Rule $findings 'LockoutRisk').Subject | Sort-Object) | Should -Be @('Admins blocked', 'Internal only')
+        @($findings | Where-Object Subject -eq 'Travel FR') | Should -BeNullOrEmpty -Because 'breakglass is not in the travel group'
+        (Get-Rule $findings 'BreakGlassExcludedByGroup').Subject | Should -Be 'Excluded by group'
+    }
+
+    It 'says when group scopes cannot be checked for lack of memberships' {
+        $inventory = Get-TestInventory -Policies @(Get-TestPolicy 'Travel FR' -Include @() -IncludeGroups 'g-travel' -Controls 'block')
+        $findings = Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile)
+        Get-Rule $findings 'LockoutRisk' | Should -BeNullOrEmpty
+        (Get-Rule $findings 'BreakGlassUnverified').Subject | Should -Be 'Travel FR'
     }
 
     It 'warns for non-block policies missing breakglass, and ignores disabled and report-only ones' {

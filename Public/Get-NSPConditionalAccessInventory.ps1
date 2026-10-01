@@ -12,6 +12,8 @@ function Get-NSPConditionalAccessInventory {
           - breakglass candidates by name (display name or UPN starting with 'breakglass');
           - every user a policy includes or excludes by ID, resolved, with the policies that
             reference it, sorted by how many policies exclude it (NotFound if since deleted);
+          - group and active role memberships (transitive) of breakglass candidates and referenced
+            users, so the preflight can evaluate group- and role-scoped policies;
           - directory sync accounts (members of either directory-sync role);
           - directory role templates, cross-checked against the module's role table;
           - service principals for each application name the definitions reference.
@@ -121,6 +123,18 @@ function Get-NSPConditionalAccessInventory {
             @{ Name = 'IsSyncAccount'; Expression = { $id -in $syncIds } }
     }
 
+    # Group and active role memberships (transitive) of the users a breakglass account can be
+    # chosen from, so the preflight can tell whether a group- or role-scoped policy reaches it.
+    $memberships = [ordered]@{}
+    $memberIds = @(@($breakGlass | ForEach-Object { $_['id'] }) + @($referencedUsers | Where-Object Status -eq 'Found' | ForEach-Object Id) | Sort-Object -Unique)
+    foreach ($id in $memberIds) {
+        $memberOf = @(Invoke-NSPGraphCollection -Uri "users/$id/transitiveMemberOf?`$select=id,roleTemplateId")
+        $memberships[$id] = [ordered]@{
+            Groups = @($memberOf | Where-Object { $_['@odata.type'] -eq '#microsoft.graph.group' } | ForEach-Object { $_['id'] })
+            Roles = @($memberOf | Where-Object { $_['@odata.type'] -eq '#microsoft.graph.directoryRole' } | ForEach-Object { $_['roleTemplateId'] })
+        }
+    }
+
     $applications = [ordered]@{}
     $ambiguous = [System.Collections.Generic.List[object]]::new()
     $notFound = [System.Collections.Generic.List[string]]::new()
@@ -159,6 +173,7 @@ function Get-NSPConditionalAccessInventory {
         BreakGlassCandidates = $breakGlass
         ReferencedUsers = @($referencedUsers | Sort-Object { - @($_.ExcludedBy).Count }, DisplayName)
         SyncAccounts = @($syncAccounts)
+        Memberships = $memberships
         RoleTemplates = $roleTemplates
         RoleTableCheck = @($roleTableCheck)
         Directory = [ordered]@{ Applications = $applications }

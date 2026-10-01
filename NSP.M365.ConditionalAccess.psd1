@@ -19,6 +19,7 @@
         'Get-NSPConditionalAccessReportOnlyImpact'
         'Get-NSPConditionalAccessRunSummary'
         'Get-NSPConditionalAccessTravel'
+        'Import-NSPConditionalAccessTravel'
         'Install-NSPConditionalAccessCoverageTask'
         'Invoke-NSPConditionalAccessCoverageJob'
         'Invoke-NSPConditionalAccessDeploymentRun'

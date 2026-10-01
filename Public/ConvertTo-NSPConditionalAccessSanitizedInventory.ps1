@@ -58,7 +58,9 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
         $policy.displayName = $policyNames[$name]
     }
 
-    $slotPatterns = @(Get-NSPConditionalAccessGroupSlot | ForEach-Object Pattern) + 'Group-Travel-*'
+    # Only the legacy wizard patterns (the first of each slot) keep a name; the looser client-naming
+    # patterns could keep a name that carries a client's own words.
+    $slotPatterns = @(Get-NSPConditionalAccessGroupSlot | ForEach-Object { $_.Patterns[0] }) + 'Group-Travel-*'
     $groupNames = @{}
     foreach ($group in Get-Items $copy.Groups) {
         $name = [string]$group.displayName

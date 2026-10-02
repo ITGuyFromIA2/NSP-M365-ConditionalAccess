@@ -27,7 +27,8 @@ Describe 'Dev tenant fixture' {
         $summary['TemplatePolicy'] | Should -Be 2
         $summary['SecurityDefaultsUnverified'] | Should -Be 1 -Because 'the fixture predates the Security Defaults check'
         @($findings | Where-Object { $_.Rule -notin $summary.Keys }).Count | Should -Be 0
-        @($summary.Keys).Count | Should -Be 7 -Because 'no other rule fires on this tenant'
+        $summary['AdminRolesUnverified'] | Should -Be 1 -Because 'the fixture predates the admin role check'
+        @($summary.Keys).Count | Should -Be 8 -Because 'no other rule fires on this tenant'
 
         ($findings | Where-Object Rule -eq 'LockoutRisk').Subject | Should -Contain 'Only Allow Access from USA'
     }

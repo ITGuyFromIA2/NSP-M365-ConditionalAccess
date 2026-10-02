@@ -37,6 +37,7 @@ BeforeAll {
                 'g-res' = @{ id = 'g-res'; displayName = 'Group-RestrictExternalAccess'; onPremisesSyncEnabled = $true; onPremisesSecurityIdentifier = 'S-1-5-21-1-1002'; onPremisesSamAccountName = 'Group-RestrictExternalAccess'; members = @('u-cloud2') }
                 'g-catch' = @{ id = 'g-catch'; displayName = 'Group-MFACatchAll'; onPremisesSyncEnabled = $true; onPremisesSecurityIdentifier = 'S-1-5-21-1-1003'; onPremisesSamAccountName = 'Group-MFACatchAll'; members = @() }
                 'g-catch-az' = @{ id = 'g-catch-az'; displayName = 'Group-MFACatchAll_azure'; onPremisesSyncEnabled = $null; members = @() }
+                'g-roleadmins' = @{ id = 'g-roleadmins'; displayName = 'Group-HelpdeskAdmins'; onPremisesSyncEnabled = $null; members = @('u-admin2') }
             }
             Users = @(
                 @{ id = 'u-bg'; userPrincipalName = 'breakglass@contoso.example'; displayName = 'Breakglass'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
@@ -47,11 +48,23 @@ BeforeAll {
                 @{ id = 'u-sync2'; userPrincipalName = 'alice@contoso.example'; displayName = 'Alice'; onPremisesSyncEnabled = $true; onPremisesSamAccountName = 'alice'; userType = 'Member'; accountEnabled = $true }
                 @{ id = 'u-syncacct'; userPrincipalName = 'Sync_DC01_abc@contoso.example'; displayName = 'On-Premises Directory Synchronization Service Account'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
                 @{ id = 'u-guest'; userPrincipalName = 'partner_ext#EXT#@contoso.example'; displayName = 'Partner'; onPremisesSyncEnabled = $null; userType = 'Guest'; accountEnabled = $true }
+                @{ id = 'u-admin'; userPrincipalName = 'it-admin@contoso.example'; displayName = 'IT Admin'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
+                @{ id = 'u-admin2'; userPrincipalName = 'helpdesk-admin@contoso.example'; displayName = 'Helpdesk Admin'; onPremisesSyncEnabled = $null; userType = 'Member'; accountEnabled = $true }
             )
             Writes = [System.Collections.Generic.List[string]]::new()
             Mail = [System.Collections.Generic.List[object]]::new()
             FailMail = $false
             FailMembersOf = $null
+            FailRoles = $false
+            # Global Administrator: a cloud-only admin and a synced one (jsmith); Helpdesk Administrator through a role-assignable group.
+            RoleAssignments = @{
+                '62e90394-69f5-4237-9190-012177145e10' = @(
+                    @{ principalId = 'u-admin'; directoryScopeId = '/'; principal = @{ '@odata.type' = '#microsoft.graph.user'; id = 'u-admin' } }
+                    @{ principalId = 'u-sync1'; directoryScopeId = '/'; principal = @{ '@odata.type' = '#microsoft.graph.user'; id = 'u-sync1' } }
+                    @{ principalId = 'u-cloud1'; directoryScopeId = '/administrativeUnits/au-1'; principal = @{ '@odata.type' = '#microsoft.graph.user'; id = 'u-cloud1' } }
+                )
+                '729827e3-9c14-49f7-bb1b-9608f156bbb8' = @(@{ principalId = 'g-roleadmins'; directoryScopeId = '/'; principal = @{ '@odata.type' = '#microsoft.graph.group'; id = 'g-roleadmins'; displayName = 'Group-HelpdeskAdmins' } })
+            }
         }
         $responder = {
             param($Method, $Uri, $Body)
@@ -75,6 +88,10 @@ BeforeAll {
             }
             if ($Method -eq 'POST' -and $path -match '^users/(?<u>[^/]+)/checkMemberGroups$') {
                 return @{ value = @($Body.groupIds | Where-Object { $state.Groups[$_].members -contains $Matches.u }) }
+            }
+            if ($path -match "^roleManagement/directory/roleAssignments\?.*roleDefinitionId eq '(?<r>[^']+)'") {
+                if ($state.FailRoles) { throw 'Authorization_RequestDenied: Insufficient privileges to complete the operation.' }
+                return @{ value = @($state.RoleAssignments[$Matches.r] | Where-Object { $_ }) }
             }
             if ($path -match '^groups/(?<g>[^/?]+)/transitiveMembers/microsoft\.graph\.user') {
                 if ($state.FailMembersOf -eq $Matches.g) { throw 'Request_ResourceNotFound' }
@@ -137,6 +154,22 @@ Describe 'Get-NSPConditionalAccessCoverage' {
         $cloud.TargetGroup.Id | Should -Be 'g-catch-az'
         $cloud.OnPremTargetGroup.Identity | Should -Be 'S-1-5-21-1-1003'
         @($cloud.CoverageGroupIds) | Should -Be @('g-mfa', 'g-res', 'g-catch', 'g-catch-az')
+    }
+
+    It 'leaves cloud-only admins out (covered by their role, directly or through a group), but not synced ones or AU-scoped ones' {
+        $cloud = (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud).Cloud
+        @($cloud.Admins | ForEach-Object UserPrincipalName | Sort-Object) | Should -Be @('helpdesk-admin@contoso.example', 'it-admin@contoso.example')
+        ($cloud.Admins | Where-Object Id -eq 'u-admin2').Roles | Should -Be @('HelpdeskAdministrator via Group-HelpdeskAdmins')
+        @($cloud.Uncovered | ForEach-Object UserPrincipalName) | Should -Be @('cloud1@contoso.example') -Because 'an administrative-unit role is not one Conditional Access targets'
+        @($cloud.SyncedUncovered | ForEach-Object SamAccountName) | Should -Be @('jsmith') -Because 'a synced admin is covered like any synced user'
+    }
+
+    It 'does not evaluate the cloud side when role assignments cannot be read' {
+        $script:directory.FailRoles = $true
+        $cloud = (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud).Cloud
+        $cloud.Evaluated | Should -BeFalse
+        $cloud.Errors | Should -Match 'Admin role holders could not be read'
+        (New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud)).Items | ForEach-Object { $_.Action | Should -Be 'CoverageHeld' }
     }
 
     It 'includes guests only when the profile says so' {

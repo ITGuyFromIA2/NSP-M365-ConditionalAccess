@@ -146,4 +146,77 @@ Describe 'Test-NSPConditionalAccessTenant' {
         $inventory.MissingApplications = @()
         @(Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile) | Where-Object Severity -ne 'Info') | Should -BeNullOrEmpty
     }
+
+    Context 'Admin role holders' {
+        BeforeAll {
+            function Get-AdminInventory {
+                param([object[]]$Policies = @())
+                $inventory = Get-TestInventory -Policies $Policies
+                $inventory.MissingApplications = @()
+                $inventory | Add-Member -NotePropertyName AdminRoles -NotePropertyValue ([pscustomobject]@{
+                        Available = $true
+                        Users = @(
+                            [pscustomobject]@{ Id = 'u-admin'; Status = 'Found'; AccountEnabled = $true; Synced = $false; UserPrincipalName = 'admin@contoso.example'; Roles = @('GlobalAdministrator') }
+                            [pscustomobject]@{ Id = 'u-helpdesk'; Status = 'Found'; AccountEnabled = $true; Synced = $true; UserPrincipalName = 'helpdesk@contoso.example'; Roles = @('HelpdeskAdministrator via Group-Admins') }
+                            [pscustomobject]@{ Id = 'u-bg'; Status = 'Found'; AccountEnabled = $true; Synced = $false; UserPrincipalName = 'breakglass01@contoso.example'; Roles = @('GlobalAdministrator') }
+                        )
+                    })
+                $inventory | Add-Member -NotePropertyName Memberships -NotePropertyValue @{
+                    'u-admin' = @{ Groups = @(); Roles = @('role-ga') }
+                    'u-helpdesk' = @{ Groups = @('g-admins'); Roles = @('role-helpdesk') }
+                    'u-bg' = @{ Groups = @(); Roles = @('role-ga') }
+                }
+                $inventory
+            }
+            function Get-AdminPolicy {
+                param([string]$State = 'enabled', [string[]]$ExcludeLocations = @())
+                @{
+                    displayName = 'NSP-ADMIN-MFA-01 Require MFA for administrative roles'; state = $State
+                    conditions = @{
+                        users = @{ includeUsers = @(); includeRoles = @('role-ga', 'role-helpdesk'); excludeUsers = @('u-bg', 'u-sync') }
+                        applications = @{ includeApplications = @('All') }
+                        locations = @{ includeLocations = @('All'); excludeLocations = $ExcludeLocations }
+                    }
+                    grantControls = @{ operator = 'OR'; builtInControls = @('mfa') }
+                }
+            }
+        }
+
+        It 'warns when no enforced policy requires MFA from an admin everywhere, leaving breakglass out' {
+            $finding = Get-Rule (Test-NSPConditionalAccessTenant -Inventory (Get-AdminInventory) -TenantProfile (Get-TestProfile)) 'AdminMfaNotEnforced'
+            $finding.Count | Should -Be 1
+            $finding[0].Severity | Should -Be 'Warning'
+            $finding[0].Message | Should -Match 'admin@contoso\.example \(GlobalAdministrator\)'
+            $finding[0].Message | Should -Match 'Deploy NSP-ADMIN-MFA-01'
+            $finding[0].Message | Should -Not -Match 'breakglass01'
+        }
+
+        It 'asks to turn the admin policy on when it is only report-only' {
+            $finding = Get-Rule (Test-NSPConditionalAccessTenant -Inventory (Get-AdminInventory -Policies @(Get-AdminPolicy -State 'enabledForReportingButNotEnforced')) -TenantProfile (Get-TestProfile)) 'AdminMfaNotEnforced'
+            $finding[0].Message | Should -Match 'turn NSP-ADMIN-MFA-01 on'
+        }
+
+        It 'is satisfied by an enforced policy reaching every admin through their role' {
+            $findings = Test-NSPConditionalAccessTenant -Inventory (Get-AdminInventory -Policies @(Get-AdminPolicy)) -TenantProfile (Get-TestProfile)
+            Get-Rule $findings 'AdminMfaNotEnforced' | Should -BeNullOrEmpty
+        }
+
+        It 'does not count a policy that skips trusted locations' {
+            $findings = Test-NSPConditionalAccessTenant -Inventory (Get-AdminInventory -Policies @(Get-AdminPolicy -ExcludeLocations 'AllTrusted')) -TenantProfile (Get-TestProfile)
+            (Get-Rule $findings 'AdminMfaNotEnforced').Count | Should -Be 1
+        }
+
+        It 'notes synced admin accounts' {
+            $finding = Get-Rule (Test-NSPConditionalAccessTenant -Inventory (Get-AdminInventory -Policies @(Get-AdminPolicy)) -TenantProfile (Get-TestProfile)) 'SyncedAdmin'
+            $finding[0].Severity | Should -Be 'Info'
+            $finding[0].Message | Should -Match 'helpdesk@contoso\.example'
+        }
+
+        It 'says when admin roles could not be read, or were not inventoried' {
+            $inventory = Get-AdminInventory
+            $inventory.AdminRoles = [pscustomobject]@{ Available = $false; Reason = 'Forbidden'; Users = @() }
+            (Get-Rule (Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile)) 'AdminRolesUnverified')[0].Severity | Should -Be 'Warning'
+            (Get-Rule (Test-NSPConditionalAccessTenant -Inventory (Get-TestInventory) -TenantProfile (Get-TestProfile)) 'AdminRolesUnverified')[0].Severity | Should -Be 'Info'
+        }
+    }
 }

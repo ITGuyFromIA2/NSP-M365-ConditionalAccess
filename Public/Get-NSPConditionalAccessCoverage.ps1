@@ -18,6 +18,11 @@ function Get-NSPConditionalAccessCoverage {
             accounts that are not synced), checked against the on-premises coverage groups. Their
             target is the target slot's on-premises group. Needs the ActiveDirectory module and a reachable DC.
 
+        Cloud-only holders of the roles NSP-ADMIN-MFA-01 targets are covered by their role (MFA
+        at every sign-in) and listed in Cloud.Admins instead of Uncovered, so no group add ever
+        restricts an admin. Synced admins are covered like any synced user. If role assignments
+        cannot be read, the Cloud side is not evaluated.
+
         Never evaluated as uncovered: breakglass and service accounts from the tenant profile,
         directory-sync accounts (MSOL_*, AAD_*, Sync_*), and guests unless the profile's Coverage
         settings say IncludeGuests. A coverage group that cannot be read is an error on that side,
@@ -96,7 +101,7 @@ function Get-NSPConditionalAccessCoverage {
         $cloud = [ordered]@{
             Evaluated = $false; Errors = @(); UsersEvaluated = 0; TargetGroup = $null; TargetProblem = $null
             CoverageGroupIds = @($coverageSlots | ForEach-Object { $slotGroups[$_] } | ForEach-Object { Get-Value $_ 'id' })
-            OnPremTargetGroup = $null; Uncovered = @(); SyncedUncovered = @()
+            OnPremTargetGroup = $null; Uncovered = @(); SyncedUncovered = @(); Admins = @()
         }
         $syncedTarget = @($slotGroups[$TargetSlot] | Where-Object { Get-Value $_ 'onPremisesSyncEnabled' })[0]
         $cloud.OnPremTargetGroup = if ($syncedTarget) {
@@ -128,7 +133,17 @@ function Get-NSPConditionalAccessCoverage {
                 -not $covered.ContainsKey((Get-Value $_ 'id')) -and (Get-Value $_ 'id') -notin $excludedIds -and
                 (Get-Value $_ 'userPrincipalName') -notmatch $syncAccountPattern -and (Get-Value $_ 'onPremisesSamAccountName') -notmatch $syncAccountPattern
             })
-        $cloud.Uncovered = @($uncovered | Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') } | ForEach-Object {
+        # Cloud-only admins are covered by their role (NSP-ADMIN-MFA-01: MFA at every sign-in), not a
+        # group. Synced admins are covered like any synced user. Unread roles hold the plan: an admin
+        # must never land in MFACatchAll because the read failed.
+        Write-NSPConditionalAccessProgress -Activity Coverage -Status 'Admin role holders' -Step 3 -Of 4
+        $admins = @{}
+        try { $admins = Get-NSPConditionalAccessAdminRoleHolder } catch { $errors.Add("Admin role holders could not be read, so admins cannot be told apart: $_") }
+        $cloudOnly = @($uncovered | Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') })
+        $cloud.Admins = @($cloudOnly | Where-Object { $admins.ContainsKey((Get-Value $_ 'id')) } | ForEach-Object {
+                [pscustomobject]@{ Id = Get-Value $_ 'id'; UserPrincipalName = Get-Value $_ 'userPrincipalName'; DisplayName = Get-Value $_ 'displayName'; Roles = @($admins[(Get-Value $_ 'id')].Via) }
+            })
+        $cloud.Uncovered = @($cloudOnly | Where-Object { -not $admins.ContainsKey((Get-Value $_ 'id')) } | ForEach-Object {
                 [pscustomobject]@{ Id = Get-Value $_ 'id'; UserPrincipalName = Get-Value $_ 'userPrincipalName'; DisplayName = Get-Value $_ 'displayName' }
             })
         $cloud.SyncedUncovered = @($uncovered | Where-Object { Get-Value $_ 'onPremisesSyncEnabled' } | ForEach-Object {

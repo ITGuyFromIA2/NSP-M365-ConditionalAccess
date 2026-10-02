@@ -17,6 +17,8 @@ function Get-NSPConditionalAccessInventory {
           - custom authentication strengths, the Temporary Access Pass method settings, and
             whether Security Defaults is on;
           - directory sync accounts (members of either directory-sync role);
+          - holders of the admin roles NSP-ADMIN-MFA-01 targets (active, tenant-wide; directly or
+            through a role-assignable group), with their memberships;
           - directory role templates, cross-checked against the module's role table;
           - service principals for each application name the definitions reference.
 
@@ -145,6 +147,21 @@ function Get-NSPConditionalAccessInventory {
     }
     $syncIds = @($syncAccounts | ForEach-Object { $_.Id })
 
+    # Holders of the roles NSP-ADMIN-MFA-01 targets, so the preflight can check that an enforced
+    # MFA policy reaches each one. A read failure is recorded, not thrown (AdminRolesUnverified).
+    Show-Step 10 'Admin role holders'
+    $adminRoles = try {
+        $holders = Get-NSPConditionalAccessAdminRoleHolder
+        [ordered]@{
+            Available = $true
+            Users = @(foreach ($id in $holders.Keys | Sort-Object) {
+                    & $lookupUser $id | Select-Object *, @{ Name = 'Roles'; Expression = { @($holders[$id].Via) } }
+                })
+        }
+    } catch {
+        [ordered]@{ Available = $false; Reason = "$_"; Users = @() }
+    }
+
     $references = [ordered]@{}
     $guidPattern = '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
     foreach ($policy in $policies) {
@@ -170,7 +187,8 @@ function Get-NSPConditionalAccessInventory {
     # Group and active role memberships (transitive) of the users a breakglass account can be
     # chosen from, so the preflight can tell whether a group- or role-scoped policy reaches it.
     $memberships = [ordered]@{}
-    $memberIds = @(@($breakGlass | ForEach-Object { $_['id'] }) + @($referencedUsers | Where-Object Status -eq 'Found' | ForEach-Object Id) | Sort-Object -Unique)
+    $memberIds = @(@($breakGlass | ForEach-Object { $_['id'] }) + @($referencedUsers | Where-Object Status -eq 'Found' | ForEach-Object Id) +
+        @($adminRoles.Users | Where-Object Status -eq 'Found' | ForEach-Object Id) | Sort-Object -Unique)
     $done = 0
     foreach ($id in $memberIds) {
         $done++
@@ -221,6 +239,7 @@ function Get-NSPConditionalAccessInventory {
         BreakGlassCandidates = $breakGlass
         ReferencedUsers = @($referencedUsers | Sort-Object { - @($_.ExcludedBy).Count }, DisplayName)
         SyncAccounts = @($syncAccounts)
+        AdminRoles = $adminRoles
         Memberships = $memberships
         AuthenticationStrengths = $strengths
         TemporaryAccessPass = $tapMethod

@@ -25,7 +25,11 @@ function Test-NSPConditionalAccessTenant {
           - SecurityDefaultsEnabled: Security Defaults is on, so no policy can be turned On yet. The
             promotion plan turns it off just before the first promotion.
           - SecurityDefaultsUnverified: the setting could not be read (Info when the inventory predates it).
+          - AdminMfaNotEnforced: an admin role holder (not breakglass or a service account) is reached
+            by no enforced policy that requires MFA for all apps at any location.
+          - AdminRolesUnverified: admin role holders could not be read (Info when the inventory predates it).
         Info:
+          - SyncedAdmin: admin accounts synced from on-premises (they should be cloud-only).
           - OrphanNamedLocation: an unreferenced duplicate of a bound country location (cleanup candidate).
           - MissingGroupSlot / MissingCountry / MissingStrength: the planner will propose creating it.
           - TemplatePolicy: Microsoft-managed or template-based; excluded from adoption and drift.
@@ -258,6 +262,53 @@ function Test-NSPConditionalAccessTenant {
     elseif (Get-Value $defaults 'IsEnabled') {
         Add-Finding Warning SecurityDefaultsEnabled 'Security Defaults' ('Security Defaults is on. No Conditional Access policy can be turned On while it is. ' +
             'Policies can still be deployed in report-only. The promotion plan turns Security Defaults off immediately before the first promotion, so the tenant is never left without MFA.')
+    }
+
+    # Admins are covered by their role, not a group: an enforced policy must require MFA from them
+    # at every sign-in (all apps, any location). NSP-ADMIN-MFA-01 does; so does Microsoft's own
+    # admin MFA policy. Breakglass and service accounts are left out.
+    $adminRoles = Get-Value $Inventory 'AdminRoles'
+    if ($null -eq $adminRoles) { Add-Finding Info AdminRolesUnverified 'Admin roles' 'The inventory predates the admin role check; take a new inventory.' }
+    elseif (-not (Get-Value $adminRoles 'Available')) { Add-Finding Warning AdminRolesUnverified 'Admin roles' "Admin role holders could not be read ($(Get-Value $adminRoles 'Reason'))." }
+    else {
+        $admins = @(Get-List $adminRoles 'Users' | Where-Object {
+                (Get-Value $_ 'Status') -eq 'Found' -and (Get-Value $_ 'AccountEnabled') -ne $false -and (Get-Value $_ 'Id') -notin @($breakGlassIds + $serviceIds)
+            })
+        $mfaPolicies = @(Get-List $Inventory 'Policies' | Where-Object {
+                $grant = Get-Value $_ 'grantControls'
+                $conditions = Get-Value $_ 'conditions'
+                $locations = Get-Value $conditions 'locations'
+                $clientApps = @(Get-List $conditions 'clientAppTypes')
+                (Get-Value $_ 'state') -in 'enabled', 'enabledForReportingButNotEnforced' -and
+                (@(Get-List $grant 'builtInControls') -contains 'mfa' -or (Get-Value $grant 'authenticationStrength')) -and
+                @(Get-List (Get-Value $conditions 'applications') 'includeApplications') -contains 'All' -and
+                -not @(Get-List $locations 'excludeLocations').Count -and -not @(Get-List $locations 'includeLocations' | Where-Object { $_ -ne 'All' }).Count -and
+                -not (Get-Value $conditions 'platforms') -and (-not $clientApps.Count -or $clientApps -contains 'all')
+            })
+        $notEnforced = [System.Collections.Generic.List[string]]::new()
+        $reportOnly = $false
+        foreach ($admin in $admins) {
+            $id = Get-Value $admin 'Id'
+            $state = 'None'
+            foreach ($policy in $mfaPolicies) {
+                $users = Get-Value (Get-Value $policy 'conditions') 'users'
+                if ((Test-Reach $id $users 'include') -eq 'No' -or (Test-Reach $id $users 'exclude') -ne 'No') { continue }
+                if ((Get-Value $policy 'state') -eq 'enabled') { $state = 'Enforced'; break }
+                $state = 'ReportOnly'
+            }
+            if ($state -ne 'Enforced') {
+                if ($state -eq 'ReportOnly') { $reportOnly = $true }
+                $notEnforced.Add("$(Get-Value $admin 'UserPrincipalName') ($(@(Get-List $admin 'Roles') -join ', '))")
+            }
+        }
+        if ($notEnforced.Count) {
+            $fix = if ($reportOnly) { 'A report-only policy covers some of them: turn NSP-ADMIN-MFA-01 on.' } else { 'Deploy NSP-ADMIN-MFA-01 and turn it on.' }
+            Add-Finding Warning AdminMfaNotEnforced 'Admin roles' "$($notEnforced.Count) admin(s) are not required to use MFA at every sign-in: $($notEnforced -join '; '). $fix Coverage leaves cloud-only admins out of the MFA groups, so their role policy is what protects them."
+        }
+        $synced = @($admins | Where-Object { Get-Value $_ 'Synced' } | ForEach-Object { Get-Value $_ 'UserPrincipalName' })
+        if ($synced.Count) {
+            Add-Finding Info SyncedAdmin 'Admin roles' "$($synced.Count) admin account(s) are synced from on-premises: $($synced -join ', '). Admin accounts should be cloud-only. Until then, coverage treats them like any synced user (they can land in MFACatchAll)."
+        }
     }
 
     $order = @{ Error = 0; Warning = 1; Info = 2 }

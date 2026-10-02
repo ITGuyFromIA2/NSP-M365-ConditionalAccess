@@ -112,6 +112,21 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
     }
     foreach ($user in Get-Items $copy.SyncAccounts) { ConvertTo-FixtureUser $user 'Id' 'DisplayName' 'UserPrincipalName' }
     foreach ($user in Get-Items $copy.BreakGlassCandidates) { ConvertTo-FixtureUser $user 'id' 'displayName' 'userPrincipalName' }
+    if ($copy.PSObject.Properties['AdminRoles'] -and $copy.AdminRoles) {
+        foreach ($user in Get-Items $copy.AdminRoles.Users) {
+            ConvertTo-FixtureUser $user 'Id' 'DisplayName' 'UserPrincipalName'
+            # 'Role via <group>': the group is a role-assignable group with a client's own name.
+            $user.Roles = @(Get-Items $user.Roles | ForEach-Object {
+                    if ($_ -match '^(?<role>\S+) via (?<group>.+)$') {
+                        $role, $group = $Matches.role, $Matches.group
+                        $secrets.Add($group)
+                        if (-not $groupNames.ContainsKey($group)) { $groupNames[$group] = Get-Next 'group' }
+                        "$role via $($groupNames[$group])"
+                    } else { $_ }
+                })
+        }
+        if ($copy.AdminRoles.PSObject.Properties['Reason'] -and $copy.AdminRoles.Reason) { $copy.AdminRoles.Reason = 'Read failed (sanitized).' }
+    }
 
     if ($profileCopy) {
         # Profile labels are UPNs and group names; rewrite them from the same maps so they still

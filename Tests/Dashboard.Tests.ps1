@@ -275,6 +275,7 @@ Describe 'Bulk add task' {
                     Evaluated = $true; Errors = @(); UsersEvaluated = 40; TargetProblem = $null; CoverageGroupIds = @('g1')
                     TargetGroup = [pscustomobject]@{ Id = 'g-mfa-az'; DisplayName = 'Group-EnableO365MFA_azure' }
                     OnPremTargetGroup = $null; SyncedUncovered = @()
+                    Admins = @([pscustomobject]@{ Id = 'u9'; UserPrincipalName = 'it-admin@contoso.example'; DisplayName = 'IT Admin'; Roles = @('GlobalAdministrator') })
                     Uncovered = @(
                         [pscustomobject]@{ Id = 'u1'; UserPrincipalName = 'ana@acquired.example'; DisplayName = 'Ana' }
                         [pscustomobject]@{ Id = 'u2'; UserPrincipalName = 'ben@acquired.example'; DisplayName = 'Ben' }
@@ -293,6 +294,8 @@ Describe 'Bulk add task' {
         $script:reviewed | Should -Be @('cloud:ana@acquired.example', 'cloud:ben@acquired.example') -Because 'only the chosen domain is reviewed'
         Get-Screen | Should -Match 'acquired\.example\s+2 user\(s\)'
         Get-Screen | Should -Not -Match 'Held:' -Because 'a bulk add lifts the size rail (3 adds over a cap of 2)'
+        Get-Screen | Should -Match '1 cloud-only admin\(s\) left out: their admin role is covered by NSP-ADMIN-MFA-01'
+        Get-Screen | Should -Match 'it-admin@contoso\.example  \(GlobalAdministrator\)'
     }
 }
 

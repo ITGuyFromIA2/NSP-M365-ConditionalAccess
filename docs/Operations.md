@@ -320,6 +320,17 @@ Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute
   or a DC); otherwise the tool writes `Add-<group>-Members.ps1` for a DC.
 - **Never touched:** breakglass, service accounts, sync accounts (`MSOL_*`, `AAD_*`, `Sync_*`), and
   guests (unless `IncludeGuests`).
+- **Admins are covered by their role, not a group.** `NSP-ADMIN-MFA-01` targets the admin roles
+  and requires MFA at every sign-in, anywhere. So cloud-only holders of those roles are listed as
+  `Cloud.Admins` and never added to a group. That covers direct assignments and role-assignable
+  groups, but only active, tenant-wide ones: a PIM-eligible admin is covered once they activate.
+  - **Synced admins** are treated like any synced user and can land in MFACatchAll. Admin accounts
+    should be cloud-only; the health check notes synced ones (`SyncedAdmin`).
+  - **Health check.** It warns (`AdminMfaNotEnforced`) when an admin isn't reached by an *enforced*
+    policy requiring MFA for all apps at any location, typically because `NSP-ADMIN-MFA-01` is
+    missing or still report-only.
+  - **Unreadable roles.** If role assignments can't be read, the cloud side isn't evaluated and the
+    plan is held, so a failed read never puts an admin in MFACatchAll.
 - **Held plans:** everything is `CoverageHeld` when a group couldn't be read, or when adds exceed
   25 users or 20% of users. That usually means a broken group read, not 40 new hires. For a
   genuine first run, check the list and re-plan with `-AllowLargeChange`.
@@ -361,8 +372,8 @@ Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'cloud:*@acquired.
 ## Scheduled coverage
 
 This is opt-in per tenant. It runs on one host, for example a DC, so AD adds happen directly.
-It uses its own app, `NSP-M365-ConditionalAccess-Coverage`, which can only read users and change
-group membership. Run these in an **elevated** session on that host:
+It uses its own app, `NSP-M365-ConditionalAccess-Coverage`, which can only read users and role
+assignments and change group membership. Run these in an **elevated** session on that host:
 
 ```powershell
 Register-NSPConditionalAccessCoverageApp                  # plan
@@ -383,6 +394,9 @@ Invoke-NSPConditionalAccessCoverageJob -TenantProfile $profilePath              
 - **Certificate renewal:** the report warns 30 days before expiry. Re-run
   `Register-NSPConditionalAccessCoverageApp -Execute` on the host. The old certificate keeps
   working until it expires.
+- **Apps registered before 2026-10-02** lack `RoleManagement.Read.Directory`, which the job needs
+  to leave admins alone. Their runs fail without writing ("lacks required scope"). Re-run
+  `Register-NSPConditionalAccessCoverageApp -Execute` on the host to add it and grant consent.
 
 **E-mailed reports.** The app is never given tenant-wide `Mail.Send`. An Exchange admin grants it
 send-as for one mailbox only:

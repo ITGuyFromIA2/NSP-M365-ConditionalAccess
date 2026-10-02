@@ -48,6 +48,7 @@ BeforeAll {
             }
             if ($path -eq 'roleManagement/directory/roleAssignments') {
                 if ($decoded -match 'd29b2b05-8046-44ba-8758-1e26182fcf32') { return @{ value = @(@{ principalId = $sync }) } }
+                if ($decoded -match '62e90394-69f5-4237-9190-012177145e10') { return @{ value = @(@{ principalId = $admin; directoryScopeId = '/'; principal = @{ '@odata.type' = '#microsoft.graph.user'; id = $admin } }) } }
                 return @{ value = @() }
             }
             switch ($path) {
@@ -131,6 +132,15 @@ Describe 'Get-NSPConditionalAccessInventory' {
         $sync.Count | Should -Be 1
         $sync[0].DisplayName | Should -Be 'Sync account'
         $sync[0].SyncRole | Should -Be 'Directory Synchronization Accounts'
+    }
+
+    It 'records admin role holders with their memberships, for the admin MFA check' {
+        $inventory = Get-NSPConditionalAccessInventory -ConfigRoot $TestDrive
+        $inventory.AdminRoles.Available | Should -BeTrue
+        @($inventory.AdminRoles.Users).Count | Should -Be 1
+        $inventory.AdminRoles.Users[0].UserPrincipalName | Should -Be 'admin-upn'
+        $inventory.AdminRoles.Users[0].Roles | Should -Be @('GlobalAdministrator')
+        $inventory.Memberships.Contains('11111111-1111-1111-1111-111111111111') | Should -BeTrue
     }
 
     It 'includes only unambiguous applications in the Directory lookup' {

@@ -98,6 +98,15 @@
     shows a PowerShell progress bar with the current step: inventory, run stages and read-back
     waits, sign-in logs, coverage, travel overlap, planning. Sign-ins say they wait on the browser.
   - **Fix.** Dashboard runs now pass `ConfigRoot` through.
+- Admins are covered by their role, not a group:
+  - **Coverage and bulk add.** Cloud-only holders of the `NSP-ADMIN-MFA-01` roles (direct, or
+    through a role-assignable group) are left out of coverage and the bulk add (`Cloud.Admins`),
+    and the dashboard says so. Synced admins are covered like any synced user. Unreadable role
+    assignments hold the plan.
+  - **Coverage app.** It now needs `RoleManagement.Read.Directory`; re-register existing ones.
+  - **Inventory and preflight.** The inventory records admin role holders. The preflight warns
+    when one has no enforced MFA-everywhere policy (`AdminMfaNotEnforced`), and notes synced
+    admins (`SyncedAdmin`).
 - Requires NSP.Console 0.1.1 (menus with lettered keys and help, header, rules, colored segments,
   screen clearing, folded from the IPSec Master Orchestrator). The loader passes over an older
   installed copy for the sibling checkout.

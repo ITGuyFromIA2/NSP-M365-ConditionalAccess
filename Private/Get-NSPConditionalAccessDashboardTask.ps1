@@ -243,7 +243,7 @@ function Get-NSPConditionalAccessDashboardTask {
                 param($s)
                 Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Users without MFA coverage' -Text @(
                     'Every enabled user should be in one of EnableMFA, RestrictExternal, or MFACatchAll; otherwise no MFA policy applies to them.'
-                    'This lists the ones who are not, and offers to add them to MFACatchAll.'
+                    'This lists the ones who are not, and offers to add them to MFACatchAll. Cloud-only admins are left out: NSP-ADMIN-MFA-01 covers them through their role.'
                     '! Adding someone to MFACatchAll restricts their access (MFA on mobile and for Intune). Read the list before approving.'
                 )
                 Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
@@ -252,6 +252,7 @@ function Get-NSPConditionalAccessDashboardTask {
                     $result = $coverage.$side
                     if ($result) { Write-NSPConsoleLine "  $($side): $($result.UsersEvaluated) evaluated, $(@($result.Uncovered).Count) without coverage$(if (-not $result.Evaluated) { " - NOT EVALUATED: $(@($result.Errors) -join ' ')" })" }
                 }
+                Write-NSPConditionalAccessAdminNote -Session $s -Coverage $coverage
                 $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Save -ConfigRoot $s.ConfigRoot
                 foreach ($reason in @($plan.Held)) { Write-NSPConsoleLine "  Held: $reason" -Role Warning }
                 if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Add users to MFACatchAll' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Add the approved users now? This restricts their access.')) {
@@ -266,7 +267,7 @@ function Get-NSPConditionalAccessDashboardTask {
                     '- EnableMFA (usual): staff who must use MFA away from the office.'
                     '- MFACatchAll: the safety net; only mobile and Intune MFA apply. The scheduled coverage job uses this one.'
                     '- MFAExempt: accounts that cannot do MFA (kiosks, scanners, shared devices); coverage then leaves them alone. Created first if this tenant does not have it, in the cloud and (hybrid) on-premises.'
-                    'Breakglass, service accounts, sync accounts, and guests are never included. You can limit it to some email domains (a new company usually has its own).'
+                    'Breakglass, service accounts, sync accounts, and guests are never included. Nor are cloud-only admins: NSP-ADMIN-MFA-01 covers them through their role. Synced admins are treated like any synced user. You can limit it to some email domains (a new company usually has its own).'
                     '! Adding people restricts their access. Anyone who belongs in RestrictExternal (office-only) instead: skip them in the review and add them there.'
                 )
                 Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
@@ -309,6 +310,7 @@ function Get-NSPConditionalAccessDashboardTask {
                     $result = $coverage.$side
                     if ($result) { Write-NSPConsoleLine "  $($side): $($result.UsersEvaluated) users evaluated, $(@($result.Uncovered).Count + @($result.SyncedUncovered).Count) in no MFA group$(if (-not $result.Evaluated) { " - NOT EVALUATED: $(@($result.Errors) -join ' ')" })" }
                 }
+                Write-NSPConditionalAccessAdminNote -Session $s -Coverage $coverage
                 # A bulk add is expected to be large, so only the size rail is lifted; a failed read still holds everything.
                 $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange -Save -ConfigRoot $s.ConfigRoot
                 if (@($plan.Held).Count) { foreach ($reason in $plan.Held) { Write-NSPConsoleLine "  Held: $reason" -Role Warning }; return }

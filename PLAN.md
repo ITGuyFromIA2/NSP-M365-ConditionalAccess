@@ -336,6 +336,7 @@ dev tenant; `docs/Operations.md` has the commands.
 | Security Defaults read, `DisableSecurityDefaults` before a promotion, undo | Pending. The dev tenant has it off; needs a tenant (or a test tenant) with it on |
 | Trusted location create, range update, and undo | Pending |
 | Task-based dashboard: proactive inventory, N for a new tenant, guided two-pass deploy | Pending |
+| Admin role holders (`roleAssignments` with `$expand=principal`, role-assignable groups) in the inventory and coverage; coverage app with `RoleManagement.Read.Directory` | Pending |
 
 ## Draft policy codes (from the legacy set)
 
@@ -529,6 +530,21 @@ RestrictExternal, so every add is a reviewed or rail-guarded write.
   side does not run, synced users the cloud side finds uncovered are planned as on-premises adds.
 - **Never evaluated:** profile breakglass and service accounts, and directory-sync accounts
   (`MSOL_*`, `AAD_*`, `Sync_*`).
+- **Admins (2026-10-02).** Admins are covered by their role, not a group: `NSP-ADMIN-MFA-01` requires
+  MFA at every sign-in. The user didn't want them in EnableMFA (TAP and similar restrictions), and
+  MFAExempt means the opposite.
+  - Cloud-only holders of that policy's roles are left out of coverage (`Cloud.Admins`). That
+    includes holders through a role-assignable group, but only active, tenant-wide assignments,
+    which is what Conditional Access sees.
+  - **Synced admins get normal coverage, MFACatchAll included.** The user dislikes syncing admins; a
+    synced admin is usually a client's secondary account, and the stricter treatment is acceptable.
+    No AD-side matching is done.
+  - Unreadable role assignments are an error on the cloud side, so the plan holds. The coverage app
+    gains `RoleManagement.Read.Directory`; older registrations fail safe until re-registered.
+  - **Preflight.** `AdminMfaNotEnforced` (Warning) fires when no enforced policy requiring MFA for all
+    apps at any location reaches an admin; this is judged from the inventory's `AdminRoles` and
+    memberships. `SyncedAdmin` (Info) lists synced admins; `AdminRolesUnverified` covers a failed or
+    missing read.
 - **Rails:** a group or user list that cannot be read is an error on that side, never treated as
   empty. The whole plan is held (`CoverageHeld`) when a side was not evaluated, or when adds exceed
   `MaxAdds` (25) or `MaxAddsPercent` (20%) of evaluated users. `-AllowLargeChange` lifts only the
@@ -540,7 +556,8 @@ RestrictExternal, so every add is a reviewed or rail-guarded write.
 - **Scheduled (unattended):** opt-in per tenant.
   - `Register-NSPConditionalAccessCoverageApp` creates a second, narrow app,
     `NSP-M365-ConditionalAccess-Coverage`, with application permissions `User.Read.All` and
-    `GroupMember.ReadWrite.All` only; it has no policy access. Its certificate is created on the job
+    `GroupMember.ReadWrite.All`, plus `RoleManagement.Read.Directory` (2026-10-02, to recognize
+    admins) only; it has no policy access. Its certificate is created on the job
     host (non-exportable) and renewed by re-running within 30 days of expiry.
   - `Install-NSPConditionalAccessCoverageTask` (plan-only by default) sets `Coverage.Scheduled`
     and registers a Windows PowerShell task, SYSTEM by default.

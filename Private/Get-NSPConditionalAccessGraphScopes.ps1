@@ -11,7 +11,7 @@ function Get-NSPConditionalAccessGraphScopes {
         scopes alone do not authorize policy writes.
 
         Coverage: the application permissions of the unattended coverage app. It can read users
-        and change group membership, and nothing else. It has no policy access.
+        and role assignments and change group membership, and nothing else. It has no policy access.
     .EXAMPLE
         Connect-MgGraph -Scopes (Get-NSPConditionalAccessGraphScopes)
     #>
@@ -24,6 +24,7 @@ function Get-NSPConditionalAccessGraphScopes {
         return @(
             'User.Read.All'                    # enabled users, their sync state, checkMemberGroups
             'GroupMember.ReadWrite.All'        # read coverage group members; add to MFACatchAll's cloud group
+            'RoleManagement.Read.Directory'    # admin role holders, who are covered by their role
         )
     }
     @(

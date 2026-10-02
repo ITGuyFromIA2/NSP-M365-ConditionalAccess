@@ -391,12 +391,16 @@ Invoke-NSPConditionalAccessCoverageJob -TenantProfile $profilePath              
   non-zero, so Task Scheduler shows them.
 - **Stop it:** `Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath -ScheduledEnabled $false`.
   **Remove it:** `Unregister-ScheduledTask 'NSP Conditional Access coverage - <tenant>'`.
-- **Certificate renewal:** the report warns 30 days before expiry. Re-run
-  `Register-NSPConditionalAccessCoverageApp -Execute` on the host. The old certificate keeps
-  working until it expires.
-- **Apps registered before 2026-10-02** lack `RoleManagement.Read.Directory`, which the job needs
-  to leave admins alone. Their runs fail without writing ("lacks required scope"). Re-run
-  `Register-NSPConditionalAccessCoverageApp -Execute` on the host to add it and grant consent.
+- **Repair and renewal.** On the job host, open the dashboard elevated, then go to All tools →
+  Coverage → **Repair or renew the coverage app**. It shows what's needed, applies it once you
+  confirm, and then signs you back in as the tool's app. `Register-NSPConditionalAccessCoverageApp
+  -Execute` does the same from the command line. The dashboard's Needs attention list says when
+  the app needs it:
+  - **Certificate expiry:** within 30 days of expiry (the job's report warns too). The old
+    certificate keeps working until it expires.
+  - **Missing permission:** apps registered before 2026-10-02 lack `RoleManagement.Read.Directory`,
+    which the job needs to leave admins alone. Their runs fail without writing ("lacks required
+    scope") until repaired.
 
 **E-mailed reports.** The app is never given tenant-wide `Mail.Send`. An Exchange admin grants it
 send-as for one mailbox only:

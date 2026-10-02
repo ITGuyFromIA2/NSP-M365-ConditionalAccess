@@ -415,3 +415,31 @@ Describe 'Guided deployment' {
         Get-Screen | Should -Match 'were waiting for what just ran: NSP-INTUNE-MFA-01'
     }
 }
+
+Describe 'Coverage app repair' {
+    BeforeEach { Use-Output }
+
+    It 'flags a coverage app missing a permission, and repairs it from All tools, then signs in as the tool again' {
+        $config = Initialize-ConfigRoot
+        $record = Join-Path $config.Root "Config\Local\AppRegistrations\Coverage\$($script:tenantId).json"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $record) -Force | Out-Null
+        @{ TenantId = $script:tenantId; ClientId = 'coverage-client'; ApplicationPermissions = @('User.Read.All', 'GroupMember.ReadWrite.All'); CertificateNotAfter = (Get-Date).AddYears(1).ToUniversalTime().ToString('o') } |
+            ConvertTo-Json | Set-Content $record
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Connect-NSPConditionalAccessGraph { } -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPConditionalAccessText { '' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Register-NSPConditionalAccessCoverageApp {
+            if ($Execute) { [pscustomobject]@{ Status = 'Repaired'; CertificateNotAfter = '2027-10-02T00:00:00Z' } }
+            else { [pscustomobject]@{ Status = 'PlanOnly'; Actions = @('UpdateRequiredPermissions', 'AssignAppRoles'); MissingPermissions = @('RoleManagement.Read.Directory') } }
+        } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('<all>', '6', 'RepairCoverageApp', $null, $null, $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+
+        $screen = Get-Screen
+        $screen | Should -Match 'The coverage app lacks RoleManagement\.Read\.Directory, so scheduled runs fail'
+        $screen | Should -Match 'Grant admin consent: RoleManagement\.Read\.Directory'
+        $screen | Should -Match 'Repaired\. Certificate good until'
+        Should -Invoke Register-NSPConditionalAccessCoverageApp -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Execute }
+        Should -Invoke Connect-NSPConditionalAccessGraph -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Tenant -eq $script:tenantId }
+    }
+}

@@ -50,6 +50,18 @@ function Get-NSPConditionalAccessDashboardState {
     if ($plan) { $pending = @((Get-Content -LiteralPath $plan.FullName -Raw | ConvertFrom-Json).Items | Where-Object Decision -eq 'Pending').Count }
     $job = Get-Latest -Kind Coverage -Filter 'job-*.json'
     $inventory = Get-Latest -Kind Inventory
+    # The coverage app recorded on this computer: what it was granted, against what the job needs now.
+    $coverageApp = $null
+    $coverageRecord = if ($TenantId) { Join-Path (Get-NSPConditionalAccessLocalPath -Kind CoverageApps -ConfigRoot $ConfigRoot) "$TenantId.json" } else { $null }
+    if ($coverageRecord -and (Test-Path -LiteralPath $coverageRecord)) {
+        $record = Get-Content -LiteralPath $coverageRecord -Raw | ConvertFrom-Json
+        $notAfter = if ($record.CertificateNotAfter) { [datetime]::Parse($record.CertificateNotAfter, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) } else { $null }
+        $coverageApp = [pscustomobject]@{
+            MissingPermissions = @(Get-NSPConditionalAccessGraphScopes -Purpose Coverage | Where-Object { $_ -notin @($record.ApplicationPermissions) })
+            CertificateNotAfter = $notAfter
+            ExpiresSoon = [bool]($notAfter -and $notAfter.ToUniversalTime() -lt (Get-Date).ToUniversalTime().AddDays(30))
+        }
+    }
     $domain = if ($tenantProfile) { $tenantProfile.TenantDomain } elseif ($registration) { $registration.TenantDomain } else { $null }
 
     [pscustomobject]@{
@@ -69,6 +81,7 @@ function Get-NSPConditionalAccessDashboardState {
         RunsMarker = (@($runs | Where-Object Status -ne 'Pending' | ForEach-Object { "$($_.RunId)=$($_.UpdatedUtc.Ticks)" }) -join '|')
         RunsNeedingAttention = @($runs | Where-Object Status -in 'Failed', 'Paused', 'OperatorActionRequired', 'CompletedWithReview', 'InProgress', 'Pending')
         Impact = Get-Latest -Kind Impact
+        CoverageApp = $coverageApp
         LastCoverageJob = if ($job) { Get-Content -LiteralPath $job.FullName -Raw | ConvertFrom-Json } else { $null }
     }
 }

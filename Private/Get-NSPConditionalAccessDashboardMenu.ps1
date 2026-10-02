@@ -271,6 +271,52 @@ function Get-NSPConditionalAccessDashboardMenu {
                         }
                     }
                 }
+                @{ Id = 'RepairCoverageApp'; Label = 'Repair or renew the coverage app'; Help = 'Adds permissions a newer version needs, and renews the certificate within 30 days of expiry. Run it on the job host, elevated.'; Action = {
+                        param($s)
+                        $recordPath = Join-Path (Get-NSPConditionalAccessLocalPath -Kind CoverageApps -ConfigRoot $s.ConfigRoot) "$($s.TenantId).json"
+                        if (-not (Test-Path -LiteralPath $recordPath)) {
+                            Write-NSPConsoleLine '  No coverage app is recorded on this computer. Repair it on the host that runs the scheduled job, or use "Set up scheduled coverage".' -Role Warning
+                            return
+                        }
+                        # The registration signs in as an administrator through Microsoft Graph
+                        # PowerShell's app; the tool's own session is restored afterwards.
+                        Write-NSPConsoleLine '  Checking the coverage app: sign in as an administrator in the browser window, then wait while Graph is read.' -Role Heading
+                        $app = Register-NSPConditionalAccessCoverageApp -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
+                        try {
+                            if ($app.Status -eq 'AlreadyRegistered') {
+                                Write-NSPConsoleLine "  Nothing to do: every permission is granted, and the certificate is good until $($app.CertificateNotAfter)." -Role Success
+                                return
+                            }
+                            if ($app.Status -ne 'PlanOnly') { Write-NSPConsoleLine "  $($app.Status): $($app.Message)" -Role Warning; return }
+                            Write-NSPConsoleLine '  To do:' -Role Heading
+                            foreach ($action in @($app.Actions)) {
+                                $text = switch ($action) {
+                                    'CreateCertificate' { 'Create a new certificate in this computer''s store (the old one keeps working until it expires)' }
+                                    'UploadCertificates' { 'Upload the certificate(s) to the app' }
+                                    'UpdateRequiredPermissions' { 'Add the missing permission(s) to the app' }
+                                    'AssignAppRoles' { "Grant admin consent: $(@($app.MissingPermissions) -join ', ')" }
+                                    'CreateServicePrincipal' { 'Recreate the app''s service principal' }
+                                    default { $action }
+                                }
+                                Write-NSPConsoleLine "    - $text"
+                            }
+                            $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+                            if (-not $elevated -and @($app.Actions) -contains 'CreateCertificate') {
+                                Write-NSPConsoleLine '  ! A new certificate goes into the LocalMachine store, which needs an elevated session. Restart PowerShell as administrator first.' -Role Warning
+                                return
+                            }
+                            if (Read-NSPConfirm -Prompt 'Apply these changes to the coverage app?') {
+                                $done = Register-NSPConditionalAccessCoverageApp -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot -Execute
+                                Write-NSPConsoleLine "  $($done.Status). Certificate good until $($done.CertificateNotAfter)." -Role Success
+                            }
+                        } finally {
+                            try {
+                                Write-NSPConsoleLine '  Signing in again as the tool''s app: finish the sign-in in the browser window.' -Role Heading
+                                Connect-NSPConditionalAccessGraph -Tenant $s.TenantId -ConfigRoot $s.ConfigRoot | Out-Null
+                            } catch { Write-NSPConsoleLine "  Sign-in as the tool's app did not complete: $_ Press C to sign in." -Role Warning }
+                        }
+                    }
+                }
                 @{ Id = 'MailSetup'; Label = 'E-mail scheduled reports'; Help = 'A scoped Exchange setup (one mailbox only), then the recipients.'; Action = {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile

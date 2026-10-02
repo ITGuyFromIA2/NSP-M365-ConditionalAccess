@@ -112,6 +112,12 @@ function Show-NSPConditionalAccessDashboard {
         $what = if ($run.Status -eq 'Pending') { 'approved but never run' } else { $run.Status }
         $notes.Add(@("Run $($run.RunId): $what", 'Warning'))
     }
+    $coverageApp = $state.PSObject.Properties['CoverageApp'] | ForEach-Object { $_.Value }
+    if ($coverageApp -and @($coverageApp.MissingPermissions).Count) {
+        $notes.Add(@("The coverage app lacks $(@($coverageApp.MissingPermissions) -join ', '), so scheduled runs fail. Repair it: A, then Coverage.", 'Warning'))
+    } elseif ($coverageApp -and $coverageApp.ExpiresSoon) {
+        $notes.Add(@("The coverage app's certificate expires $($coverageApp.CertificateNotAfter.ToLocalTime().ToString('yyyy-MM-dd')). Renew it: A, then Coverage.", 'Warning'))
+    }
     if ($state.Inventory -and $state.InventoryAge.TotalHours -ge 24 -and -not $state.Connected) { $notes.Add(@('The inventory is old; sign in (C) and a fresh one is taken.', 'Warning')) }
     if ($notes.Count) {
         Write-NSPConsoleLine ''

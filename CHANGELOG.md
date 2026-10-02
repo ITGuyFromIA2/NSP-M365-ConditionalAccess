@@ -103,7 +103,9 @@
     through a role-assignable group) are left out of coverage and the bulk add (`Cloud.Admins`),
     and the dashboard says so. Synced admins are covered like any synced user. Unreadable role
     assignments hold the plan.
-  - **Coverage app.** It now needs `RoleManagement.Read.Directory`; re-register existing ones.
+  - **Coverage app.** It now needs `RoleManagement.Read.Directory`. A new dashboard item, All
+    tools > Coverage > "Repair or renew the coverage app", adds it and renews the certificate.
+    Needs attention flags an app that is missing a permission or whose certificate is near expiry.
   - **Inventory and preflight.** The inventory records admin role holders. The preflight warns
     when one has no enforced MFA-everywhere policy (`AdminMfaNotEnforced`), and notes synced
     admins (`SyncedAdmin`).

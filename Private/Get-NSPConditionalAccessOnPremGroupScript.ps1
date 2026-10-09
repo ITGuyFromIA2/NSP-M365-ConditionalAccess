@@ -3,13 +3,15 @@ function Get-NSPConditionalAccessOnPremGroupScript {
     .SYNOPSIS
         The text of the script that creates a Conditional Access group in Active Directory, for the operator to run on-premises.
     .DESCRIPTION
-        Self-contained, because the domain controller it runs on seldom has the NSP modules:
-          - Right-click > Run with PowerShell works. It relaunches itself elevated, as
-            NSP.Bootstrap's Invoke-NSPElevated does (NSP_NO_ELEVATE=1 keeps it in the session).
-          - Without -OrganizationalUnit it lets the operator browse to an OU, one level at a time,
-            as NSP.ActiveDirectory's Select-NSPADOrganizationalUnit does, and confirms first.
-          - -WhatIf shows what it would do. It waits for Enter before a window it opened closes.
-          - It offers a delta sync when the Entra Connect cmdlets are on the same server.
+        The script uses the public NSP modules, installed from the PowerShell Gallery when missing:
+          - NSP.Bootstrap: Invoke-NSPElevated (right-click > Run with PowerShell relaunches it
+            elevated; NSP_NO_ELEVATE=1 keeps it in the session) and Install-NSPModule.
+          - NSP.ActiveDirectory: Select-NSPADOrganizationalUnit (browse to the OU when
+            -OrganizationalUnit is not given) and New-NSPADGroup (idempotent, by sAMAccountName).
+          - NSP.Toolkit: its dry-run switch, turned off only for a real run; -WhatIf creates nothing.
+        Only loading NSP.Bootstrap itself is inline. Without Gallery access the script stops and
+        says what to install. It offers a delta sync on the Entra Connect server, and waits for
+        Enter before a window it opened closes.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -25,8 +27,9 @@ function Get-NSPConditionalAccessOnPremGroupScript {
 
     Right-click > Run with PowerShell, or run it from PowerShell. It asks to elevate when needed,
     and lets you browse to the OU unless -OrganizationalUnit is given. -WhatIf shows what it would do.
-    Afterwards the group syncs to Entra ID; then, in the dashboard, update the policies that use it
-    (Travel > Update travel policies, or plan again).
+    It uses NSP.Bootstrap and NSP.ActiveDirectory, installing them from the PowerShell Gallery for
+    the current user when missing. Afterwards the group syncs to Entra ID; then, in the dashboard,
+    update the policies that use it (Travel > Update travel policies, or plan again).
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -40,71 +43,68 @@ $description = '__PURPOSE__'
 # Wait before a window this script opened closes (Run with PowerShell, or the elevated relaunch).
 $ownWindow = @([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-(File|Command|EncodedCommand)$' }).Count -gt 0
 function Wait-Close { if ($ownWindow) { Read-Host 'Press Enter to close' | Out-Null } }
-
-$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and $env:NSP_NO_ELEVATE -ne '1') {
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath))
-    if ($OrganizationalUnit) { $arguments += @('-OrganizationalUnit', ('"{0}"' -f $OrganizationalUnit)) }
-    if ($WhatIfPreference) { $arguments += '-WhatIf' }
-    try {
-        Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -Verb RunAs -ErrorAction Stop
-    } catch {
-        Write-Warning "Not elevated, and elevation was refused or failed: $($_.Exception.Message)"
-        Wait-Close
-    }
-    return
+function Stop-WithError {
+    param([string]$Message)
+    Write-Host "Failed: $Message" -ForegroundColor Red
+    Wait-Close
+    exit 1
 }
 
-function Select-OrganizationalUnit {
-    # Browse one level at a time: a number goes into a child OU, B backs up, S uses this OU, Q cancels.
-    $current = (Get-ADDomain -ErrorAction Stop).DistinguishedName
-    $history = New-Object System.Collections.Generic.List[string]
-    while ($true) {
-        $children = @(Get-ADOrganizationalUnit -SearchBase $current -SearchScope OneLevel -Filter * -ErrorAction Stop | Sort-Object -Property Name)
-        Write-Host ''
-        Write-Host "Current OU: $current" -ForegroundColor Cyan
-        if (-not $children.Count) { Write-Host '    (no child OUs here)' -ForegroundColor Gray }
-        for ($i = 0; $i -lt $children.Count; $i++) { Write-Host ('    {0}. {1}' -f ($i + 1), $children[$i].Name) }
-        Write-Host ''
-        Write-Host '  S. Use THIS OU'
-        if ($history.Count) { Write-Host '  B. Back up one level' }
-        Write-Host '  Q. Cancel'
-        $answer = ([string](Read-Host 'A number to open a child OU, or a letter')).Trim()
-        if ($answer -match '^[Ss]$') { return $current }
-        if ($answer -match '^[Qq]$') { return $null }
-        if ($answer -match '^[Bb]$') {
-            if ($history.Count) { $current = $history[$history.Count - 1]; $history.RemoveAt($history.Count - 1) }
-            else { Write-Host 'Already at the top.' -ForegroundColor Yellow }
-            continue
+# NSP.Bootstrap brings elevation and module installs; it is the one module loaded by hand.
+try {
+    if (-not (Get-Module NSP.Bootstrap | Where-Object { $_.Version -ge [version]'0.1.4' })) {
+        if (-not (Get-Module -ListAvailable NSP.Bootstrap | Where-Object { $_.Version -ge [version]'0.1.4' })) {
+            Write-Host 'Installing NSP.Bootstrap from the PowerShell Gallery (current user)...'
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            if (-not (Get-PackageProvider -ListAvailable -Name NuGet -ErrorAction SilentlyContinue)) {
+                Install-PackageProvider -Name NuGet -MinimumVersion '2.8.5.201' -Scope CurrentUser -Force | Out-Null
+            }
+            Install-Module -Name NSP.Bootstrap -MinimumVersion '0.1.4' -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
         }
-        $index = ($answer -as [int]) - 1
-        if ($index -ge 0 -and $index -lt $children.Count) { $history.Add($current); $current = $children[$index].DistinguishedName }
-        else { Write-Host 'Not a choice.' -ForegroundColor Yellow }
+        Import-Module NSP.Bootstrap -MinimumVersion '0.1.4' -ErrorAction Stop
     }
+} catch {
+    Stop-WithError "NSP.Bootstrap could not be loaded: $($_.Exception.Message). Without PowerShell Gallery access, install NSP.Bootstrap and NSP.ActiveDirectory on this server another way, then run this again."
+}
+
+$relaunch = @()
+if ($OrganizationalUnit) { $relaunch += @('-OrganizationalUnit', $OrganizationalUnit) }
+if ($WhatIfPreference) { $relaunch += '-WhatIf' }
+try {
+    if (Invoke-NSPElevated -ScriptPath $PSCommandPath -ArgumentList $relaunch) { return }
+} catch {
+    Stop-WithError "Not elevated, and elevation was refused or failed: $($_.Exception.Message)"
 }
 
 try {
-    if (-not (Get-Command New-ADGroup -ErrorAction SilentlyContinue)) { Import-Module ActiveDirectory -ErrorAction Stop }
-    $escaped = $groupName -replace "'", "''"
-    $existing = @(Get-ADGroup -Filter "Name -eq '$escaped' -or SamAccountName -eq '$escaped'" -ErrorAction Stop)
-    if ($existing.Count) {
-        Write-Host "The group '$groupName' already exists: $($existing[0].DistinguishedName). Nothing to do." -ForegroundColor Yellow
+    foreach ($module in @(@('NSP.Toolkit', '0.1.1'), @('NSP.ActiveDirectory', '0.1.4'))) {
+        if (-not (Get-Module $module[0] | Where-Object { $_.Version -ge [version]$module[1] })) {
+            Install-NSPModule -Name $module[0] -MinimumVersion $module[1]
+            Import-Module $module[0] -MinimumVersion $module[1] -Global -ErrorAction Stop
+        }
+    }
+    if (-not (Get-Command Get-ADGroup -ErrorAction SilentlyContinue)) { Import-Module ActiveDirectory -ErrorAction Stop }
+
+    $sam = $groupName -replace '[^A-Za-z0-9_\-]', ''
+    $existing = Get-ADGroup -LDAPFilter "(sAMAccountName=$sam)" -ErrorAction SilentlyContinue
+    if ($existing) {
+        Write-Host "The group '$groupName' already exists: $($existing.DistinguishedName). Nothing to do." -ForegroundColor Yellow
     } else {
         $chosen = -not $OrganizationalUnit
         if ($chosen) {
             Write-Host "Where should the group '$groupName' go? Browse to its OU." -ForegroundColor Cyan
-            $OrganizationalUnit = Select-OrganizationalUnit
+            $OrganizationalUnit = Select-NSPADOrganizationalUnit
             if (-not $OrganizationalUnit) { Write-Host 'Cancelled. Nothing was created.' -ForegroundColor Yellow; Wait-Close; return }
+        } else {
+            Get-ADOrganizationalUnit -Identity $OrganizationalUnit -ErrorAction Stop | Out-Null
         }
-        Get-ADOrganizationalUnit -Identity $OrganizationalUnit -ErrorAction Stop | Out-Null
         if ($chosen -and -not $WhatIfPreference) {
             $confirm = Read-Host "Create '$groupName' in $OrganizationalUnit? [Y/n]"
             if ($confirm -and $confirm -notmatch '^[Yy]') { Write-Host 'Cancelled. Nothing was created.' -ForegroundColor Yellow; Wait-Close; return }
         }
-        if ($PSCmdlet.ShouldProcess($OrganizationalUnit, "Create global security group '$groupName'")) {
-            New-ADGroup -Name $groupName -SamAccountName $groupName -GroupScope Global -GroupCategory Security -Path $OrganizationalUnit -Description $description -ErrorAction Stop
-            Write-Host "Created '$groupName' in $OrganizationalUnit." -ForegroundColor Green
-        }
+        Set-NSPDryRun -Enabled ([bool]$WhatIfPreference)
+        $dn = New-NSPADGroup -Name $groupName -Path $OrganizationalUnit -GroupScope Global -GroupCategory Security -Description $description -WhatIf:$WhatIfPreference
+        if (-not $WhatIfPreference) { Write-Host "Created: $dn" -ForegroundColor Green }
     }
     if (-not $WhatIfPreference -and (Get-Command Start-ADSyncSyncCycle -ErrorAction SilentlyContinue)) {
         $sync = Read-Host 'Entra Connect is on this server. Run a delta sync now? [Y/n]'
@@ -114,9 +114,7 @@ try {
     }
     Write-Host 'Then, in the dashboard, update the policies that use the group (Travel > Update travel policies, or plan again).'
 } catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    Wait-Close
-    exit 1
+    Stop-WithError $_.Exception.Message
 }
 Wait-Close
 '@

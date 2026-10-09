@@ -121,9 +121,11 @@
     travel policies" choice runs it after a sync, and the guided deployment re-plans after a bind
     so the policies pick the group up.
 - The generated on-premises group script (`New-<group>.ps1`) works from right-click > Run with
-  PowerShell: it relaunches elevated, lets you browse to the OU when none is given, confirms,
-  supports `-WhatIf`, offers a delta sync on the Entra Connect server, and waits before its window
-  closes.
+  PowerShell, using the public modules (installed from the Gallery when missing): NSP.Bootstrap's
+  `Invoke-NSPElevated` relaunches it elevated, and NSP.ActiveDirectory's
+  `Select-NSPADOrganizationalUnit` and `New-NSPADGroup` pick the OU (when none is given) and create
+  the group. It confirms, supports `-WhatIf`, offers a delta sync on the Entra Connect server, and
+  waits before its window closes.
 - Who a policy applies to: `Add-`, `Get-`, `Remove-NSPConditionalAccessPolicyTarget` add users and
   groups to one policy's includes or excludes, or edit the service accounts, in the tenant profile.
   The resolver merges them into the policy, so plans, review, runs, and undo treat them like any

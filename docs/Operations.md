@@ -140,10 +140,13 @@ $run.Path -Execute` again: it resumes there and never duplicates a create.
 In a hybrid tenant, a missing slot (say MFACatchAll) plans three things:
 
 1. `group-onprem:MFACatchAll`: writes `New-Group-MFACatchAll.ps1` for a DC. Copy it there and
-   right-click > Run with PowerShell. It needs nothing installed beyond the ActiveDirectory module:
-   - it relaunches itself elevated (UAC) when needed;
-   - it lets you browse to the OU one level at a time (a number opens a child OU, B backs up,
-     S uses this one), then confirms; `-OrganizationalUnit '<DN>'` skips the browser;
+   right-click > Run with PowerShell. It uses the public NSP modules, installing NSP.Bootstrap,
+   NSP.Toolkit, and NSP.ActiveDirectory from the PowerShell Gallery (current user) when missing.
+   Without Gallery access, install those on the DC another way first.
+   - it relaunches itself elevated (UAC) when needed (`Invoke-NSPElevated`);
+   - it lets you browse to the OU one level at a time (`Select-NSPADOrganizationalUnit`: a number
+     opens a child OU, B backs up, S uses this one), then confirms; `-OrganizationalUnit '<DN>'`
+     skips the browser. `New-NSPADGroup` creates the group;
    - `-WhatIf` shows what it would do, and an existing group is left alone;
    - on the Entra Connect server it offers a delta sync; elsewhere run
      `Start-ADSyncSyncCycle -PolicyType Delta` there, or wait for the next sync.

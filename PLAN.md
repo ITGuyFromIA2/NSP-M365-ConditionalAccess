@@ -351,7 +351,7 @@ dev tenant; `docs/Operations.md` has the commands.
 | Task-based dashboard: proactive inventory, N for a new tenant, guided two-pass deploy | Pending |
 | Admin role holders (`roleAssignments` with `$expand=principal`, role-assignable groups) in the inventory and coverage; coverage app with `RoleManagement.Read.Directory` | Pending |
 | Travel created On with the GEO-01 exclusion in one run (country names in group and policy names) | Pending |
-| Generated on-prem group script: Run with PowerShell on a DC, elevation, OU browser, delta sync offer | Pending (offline: runs against stand-in AD cmdlets, parses in 5.1) |
+| Generated on-prem group script on a DC: Gallery install of NSP.Bootstrap and NSP.ActiveDirectory, `Invoke-NSPElevated`, `Select-NSPADOrganizationalUnit`, `New-NSPADGroup`, delta sync offer | Pending (offline: runs with the real modules against stand-in AD cmdlets; parses and cancels cleanly in 5.1) |
 | Policy targets: exclude a user from GEO-01, include a group in ADMIN-MFA-01, add a service account | Pending |
 
 ## Draft policy codes (from the legacy set)

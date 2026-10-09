@@ -40,7 +40,7 @@ $excludePattern = @(
     '^Microsoft-managed:'
     '^Superseded\b'
     '^00000000-0000-0000-0000-'
-    '^(admin|administrator|break ?glass|all_users|Multifactor Authentication|US Region|NetSys( office)?|On-Premises Directory Synchronization Service Account)$'
+    '^(admin|administrator|break ?glass|all_users|Employees|SSLVPN Users|Homer Simpson|Multifactor Authentication|US Region|NetSys( office)?|On-Premises Directory Synchronization Service Account)$'
     '^(All Users|Administrator Templates|ADSync\w+|DHCP (Administrators|Users)|DnsAdmins|DnsUpdateProxy|Domain Power Users|Exchange .+|ExchangeLegacyInterop|Fax Operators|Folder Operators|HelpServicesGroup|IIS_WPG|Internet Users|Mail Operators|Mobile Users|Organization Management|Power User Templates|Public Folder Management|Recipient Management|Records Management|Remote Operators|Remote Web Workplace Users|Server Management|SharePoint Administrators|STS_WPG|TelnetClients|UM Management|Usage Report Users|User Roles|View-Only Organization Management|WINS Users|WSS_\w+|Testing\d*|Intune Users)$'
 )
 

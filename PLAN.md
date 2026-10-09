@@ -354,6 +354,7 @@ dev tenant; `docs/Operations.md` has the commands.
 | Generated on-prem group script on a DC: Gallery install of NSP.Bootstrap and NSP.ActiveDirectory, `Invoke-NSPElevated`, `Select-NSPADOrganizationalUnit`, `New-NSPADGroup`, delta sync offer | Pending (offline: runs with the real modules against stand-in AD cmdlets; parses and cancels cleanly in 5.1) |
 | Policy targets: exclude a user from GEO-01, include a group in ADMIN-MFA-01, add a service account | Pending |
 | Baseline templates (2026-10-09): Graph accepts `authenticationFlows`, guest-type objects, `userRiskLevels`, persistent browser, "every time", built-in strengths; REG-01 v2 block; license read (`subscribedSkus`) | Pending (offline: round trip through the run and re-plan) |
+| `NSP-BASE-REG-04`: a user with no methods (new, or after "Require re-register MFA") can register at a trusted location under its MFA grant | Pending (the user's experience with this setup says yes) |
 
 ## Draft policy codes (from the legacy set)
 
@@ -399,7 +400,12 @@ insider risk. They need mature Intune compliance or premium licenses.
 
 Also decided: `NSP-BASE-REG-01` v2 **blocks** registration outside trusted locations instead of
 requiring MFA (an adversary-in-the-middle session has already passed MFA). The departure from the
-legacy wizard is recorded in `Tests\Fixtures\LegacyParity\Divergences.psd1`. Plan safeguards: a
+legacy wizard is recorded in `Tests\Fixtures\LegacyParity\Divergences.psd1`. With it,
+`NSP-BASE-REG-04` (selected by `Registration=TrustedLocations,TapOutsideTrusted`) closes the office
+half: at trusted locations registration needs the user's current MFA, while someone with no
+methods yet (new, or after "Require re-register MFA") may still register there, as the user has
+seen with this setup. So TapOutsideTrusted is MFA at the office and only a Temporary Access Pass
+elsewhere. Plan safeguards: a
 block policy that exempts trusted locations is held while the tenant has none, a policy for the
 service accounts is held while the profile has none, and an On policy that an update turns into a
 block is called out in the plan. Definition format gained `UserRiskLevels`,

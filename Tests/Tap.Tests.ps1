@@ -38,7 +38,8 @@ Describe 'Definitions with an authentication strength or an option' {
     It 'ships both TAP registration variants without errors, each tied to a Registration value' {
         $definitions = @(Get-NSPConditionalAccessDefinition | Where-Object { $_['Id'] -like 'NSP-BASE-REG-*' })
         @($definitions | ForEach-Object { "$($_['Id'])=$($_['Option'])" }) | Should -Be @(
-            'NSP-BASE-REG-01=Registration=TrustedLocations', 'NSP-BASE-REG-02=Registration=TapOutsideTrusted', 'NSP-BASE-REG-03=Registration=TapEverywhere')
+            'NSP-BASE-REG-01=Registration=TrustedLocations', 'NSP-BASE-REG-02=Registration=TapOutsideTrusted', 'NSP-BASE-REG-03=Registration=TapEverywhere',
+            'NSP-BASE-REG-04=Registration=TrustedLocations,TapOutsideTrusted')
         @($definitions | Test-NSPConditionalAccessDefinition | Where-Object Severity -eq 'Error') | Should -BeNullOrEmpty
     }
 
@@ -72,10 +73,16 @@ Describe 'The Registration option' {
         Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
     }
 
-    It 'plans REG-01 by default, and only the chosen TAP variant once set' {
+    It 'plans REG-01 by default, and only the chosen TAP variant once set, with the office rule where it applies' {
         $t = Get-AppliedTenant 'option-default'
         $plan = Get-TapPlan $t
-        @($plan.Items.ItemId | Where-Object { $_ -like 'NSP-BASE-REG-*' }) | Should -Be @('NSP-BASE-REG-01')
+        @($plan.Items.ItemId | Where-Object { $_ -like 'NSP-BASE-REG-*' }) | Should -Be @('NSP-BASE-REG-01', 'NSP-BASE-REG-04')
+
+        Set-NSPConditionalAccessTenantOption -TenantProfile $t.ProfilePath -Registration TapOutsideTrusted -Confirm:$false | Out-Null
+        @((Get-TapPlan $t).Items.ItemId | Where-Object { $_ -like 'NSP-BASE-REG-*' }) | Should -Be @('NSP-BASE-REG-02', 'NSP-BASE-REG-04')
+        $office = (Get-PlanItem (Get-TapPlan $t) 'NSP-BASE-REG-04').DesiredBody
+        $office.conditions.locations.includeLocations | Should -Be @('AllTrusted')
+        $office.grantControls.builtInControls | Should -Be @('mfa')
 
         (Set-NSPConditionalAccessTenantOption -TenantProfile $t.ProfilePath -Registration TapEverywhere -Confirm:$false).Registration | Should -Be 'TapEverywhere'
         $plan = Get-TapPlan $t

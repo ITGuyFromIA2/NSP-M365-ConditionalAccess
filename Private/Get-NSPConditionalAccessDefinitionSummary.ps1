@@ -123,6 +123,6 @@ function Get-NSPConditionalAccessDefinitionSummary {
     $frequency = Get-Value $session 'SignInFrequency'
     if ($frequency) { $out['Session'] = "sign in again every $(Get-Value $frequency 'Value') $(Get-Value $frequency 'Type')" }
     $option = Get-Value $Definition 'Option'
-    if ($option) { $out['Used when'] = "the tenant option $($option -replace '=', ' is ')" }
+    if ($option) { $out['Used when'] = "the tenant option $(($option -replace '=', ' is ') -replace ',', ' or ')" }
     $out
 }

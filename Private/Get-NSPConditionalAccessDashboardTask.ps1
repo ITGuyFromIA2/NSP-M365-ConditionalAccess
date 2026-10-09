@@ -312,8 +312,8 @@ function Get-NSPConditionalAccessDashboardTask {
                     "This tenant uses: $current"
                 )
                 $mode = Read-NSPMenu -Prompt 'Choose' -CancelLabel 'Back' -Choices @(
-                    [pscustomobject]@{ Label = "TrustedLocations$(if ($current -eq 'TrustedLocations') { '  (current)' })"; Value = 'TrustedLocations'; Help = 'Register at the office only; blocked elsewhere unless in ExternalRegistration (NSP-BASE-REG-01). Needs a static office IP.' }
-                    [pscustomobject]@{ Label = "TapOutsideTrusted$(if ($current -eq 'TapOutsideTrusted') { '  (current)' })"; Value = 'TapOutsideTrusted'; Help = 'At the office freely; elsewhere only with a Temporary Access Pass from the helpdesk (NSP-BASE-REG-02).' }
+                    [pscustomobject]@{ Label = "TrustedLocations$(if ($current -eq 'TrustedLocations') { '  (current)' })"; Value = 'TrustedLocations'; Help = 'At the office with current MFA (new users without MFA may register there); blocked elsewhere unless in ExternalRegistration (NSP-BASE-REG-01, REG-04). Needs a static office IP.' }
+                    [pscustomobject]@{ Label = "TapOutsideTrusted$(if ($current -eq 'TapOutsideTrusted') { '  (current)' })"; Value = 'TapOutsideTrusted'; Help = 'At the office with current MFA (new users without MFA may register there); elsewhere only with a Temporary Access Pass from the helpdesk (NSP-BASE-REG-02, REG-04).' }
                     [pscustomobject]@{ Label = "TapEverywhere$(if ($current -eq 'TapEverywhere') { '  (current)' })"; Value = 'TapEverywhere'; Help = 'Always a Temporary Access Pass, even at the office. For offices without a static IP (NSP-BASE-REG-03).' }
                 )
                 if (-not $mode) { return }

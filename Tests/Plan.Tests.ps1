@@ -52,6 +52,7 @@ Describe 'New-NSPConditionalAccessDeploymentPlan on the dev tenant' {
             'NSP-BASE-MFA-01' = 'AdoptOrReview'
             'NSP-BASE-PORTAL-01' = 'Create'
             'NSP-BASE-REG-01' = 'PendingPrerequisite'
+            'NSP-BASE-REG-04' = 'Create'
             'NSP-GUEST-MFA-01' = 'Create'
             'NSP-INTUNE-COMPLY-01' = 'BlockedPrerequisite'
             'NSP-INTUNE-COMPLY-02' = 'PendingPrerequisite'
@@ -237,7 +238,7 @@ Describe 'Plan decisions' {
 
     It 'approves by wildcard, passing over items with nothing to decide' {
         $changed = @(Set-NSPConditionalAccessPlanDecision -Plan $script:saved.Path -ItemId 'group*', 'NSP-BASE-*' -Decision Approve -Confirm:$false)
-        @($changed | ForEach-Object ItemId) | Should -Be @('group-onprem:ExternalRegistration', 'group:ExternalRegistration', 'group-onprem:MFACatchAll', 'group:MFACatchAll', 'NSP-BASE-BLOCK-01', 'NSP-BASE-DEVREG-01', 'NSP-BASE-FLOW-01', 'NSP-BASE-GEO-01', 'NSP-BASE-LEGACY-01', 'NSP-BASE-MFA-01', 'NSP-BASE-PORTAL-01')
+        @($changed | ForEach-Object ItemId) | Should -Be @('group-onprem:ExternalRegistration', 'group:ExternalRegistration', 'group-onprem:MFACatchAll', 'group:MFACatchAll', 'NSP-BASE-BLOCK-01', 'NSP-BASE-DEVREG-01', 'NSP-BASE-FLOW-01', 'NSP-BASE-GEO-01', 'NSP-BASE-LEGACY-01', 'NSP-BASE-MFA-01', 'NSP-BASE-PORTAL-01', 'NSP-BASE-REG-04')
         $reloaded = Get-Content $script:saved.Path -Raw | ConvertFrom-Json
         (Get-PlanItem $reloaded 'NSP-BASE-GEO-01').Decision | Should -Be 'Approved'
         (Get-PlanItem $reloaded 'NSP-BASE-GEO-01').DecisionRecord.By | Should -Be $env:USERNAME

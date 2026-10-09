@@ -72,8 +72,8 @@ function Test-NSPConditionalAccessDefinition {
         if ($d.Contains('Option')) {
             $optionName, $optionValue = ([string]$d['Option']) -split '=', 2
             $option = (Get-NSPConditionalAccessOption)[$optionName]
-            if (-not $option -or $optionValue -cnotin $option.Values) {
-                ConvertTo-Finding $d Error Option "Option must be '<Name>=<Value>' for a known tenant option ($(@((Get-NSPConditionalAccessOption).Keys) -join ', '))."
+            if (-not $option -or -not $optionValue -or @($optionValue -split ',' | Where-Object { $_ -cnotin $option.Values }).Count) {
+                ConvertTo-Finding $d Error Option "Option must be '<Name>=<Value>' (or '<Name>=<Value>,<Value>') for a known tenant option ($(@((Get-NSPConditionalAccessOption).Keys) -join ', '))."
             }
         }
         if ($d['DefaultState'] -cnotin @($schema.States.Keys)) {

@@ -16,5 +16,6 @@ function Test-NSPConditionalAccessDefinitionSelected {
     if (-not $option) { return $false }
     $chosen = Get-NSPConditionalAccessMapValue (Get-NSPConditionalAccessMapValue $TenantProfile 'Options') $name
     if (-not $chosen) { $chosen = $option.Default }
-    [string]$chosen -eq $value
+    # 'Name=A,B' is selected by either value (NSP-BASE-REG-04 goes with two registration modes).
+    [string]$chosen -in @($value -split ',')
 }

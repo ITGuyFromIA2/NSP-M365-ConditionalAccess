@@ -13,6 +13,8 @@ function Get-NSPConditionalAccessOption {
           - TapOutsideTrusted: NSP-BASE-REG-02, a Temporary Access Pass outside trusted locations.
           - TapEverywhere: NSP-BASE-REG-03, a Temporary Access Pass everywhere (offices without a
             static IP address).
+          With TrustedLocations and TapOutsideTrusted, NSP-BASE-REG-04 asks for the user's current
+          MFA at trusted locations; someone with no methods yet may still register there.
         AdminMfa: what administrators sign in with.
           - Mfa (default): NSP-ADMIN-MFA-01, any MFA method.
           - PhishingResistant: NSP-ADMIN-MFA-02, a security key, Windows Hello, or a passkey.
@@ -31,8 +33,8 @@ function Get-NSPConditionalAccessOption {
             Default = 'TrustedLocations'; Values = @('TrustedLocations', 'TapOutsideTrusted', 'TapEverywhere')
             Help = 'How people may register MFA methods.'
             ValueHelp = @{
-                TrustedLocations = 'Registration blocked outside trusted locations (NSP-BASE-REG-01).'
-                TapOutsideTrusted = 'A Temporary Access Pass to register outside trusted locations (NSP-BASE-REG-02).'
+                TrustedLocations = 'At the office with current MFA; blocked elsewhere (NSP-BASE-REG-01, REG-04).'
+                TapOutsideTrusted = 'At the office with current MFA; elsewhere a Temporary Access Pass (NSP-BASE-REG-02, REG-04).'
                 TapEverywhere = 'A Temporary Access Pass to register anywhere; no static office IP (NSP-BASE-REG-03).'
             }
         }

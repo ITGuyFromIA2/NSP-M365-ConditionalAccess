@@ -86,7 +86,7 @@ are in `Get-NSPConditionalAccessOption`). Today: `Registration` chooses between
 and `NSP-BASE-REG-03` (`TapEverywhere`); `AdminMfa` between `NSP-ADMIN-MFA-01` (`Mfa`) and
 `NSP-ADMIN-MFA-02` (`PhishingResistant`). An option can also switch a policy on or off:
 `ServiceAccountLocations=TrustedOnly` selects `NSP-SVC-LOC-01`, and `RiskPolicies=On` selects
-`NSP-RISK-SIGNIN-01` and `NSP-RISK-USER-01`; their defaults (`Anywhere`, `Off`) select nothing.
+`NSP-RISK-SIGNIN-01` and `NSP-RISK-USER-01`; their defaults (`Anywhere`, `Off`) select nothing. A definition can name several values, `Option = 'Registration=TrustedLocations,TapOutsideTrusted'`, and is selected by any of them (`NSP-BASE-REG-04`).
 
 A built-in strength (`Mfa`, `PasswordlessMfa`, `PhishingResistant`) has the same ID in every
 tenant and resolves to it directly, with nothing to bind. `{Strength:<Name>}` for a custom one binds

@@ -59,7 +59,7 @@ Describe 'Dev tenant fixture' {
                 $resolved.Add($definition['Id'])
             } catch { $refused.Add($definition['Id']) }
         }
-        @($resolved | Sort-Object) | Should -Be @('NSP-ADMIN-MFA-01', 'NSP-ADMIN-MFA-02', 'NSP-ADMIN-SESSION-01', 'NSP-BASE-BLOCK-01', 'NSP-BASE-DEVREG-01', 'NSP-BASE-FLOW-01', 'NSP-BASE-GEO-01', 'NSP-BASE-LEGACY-01', 'NSP-BASE-MFA-01', 'NSP-BASE-PORTAL-01', 'NSP-GUEST-MFA-01', 'NSP-INTUNE-MFA-03', 'NSP-RISK-SIGNIN-01', 'NSP-RISK-USER-01', 'NSP-SVC-LOC-01')
+        @($resolved | Sort-Object) | Should -Be @('NSP-ADMIN-MFA-01', 'NSP-ADMIN-MFA-02', 'NSP-ADMIN-SESSION-01', 'NSP-BASE-BLOCK-01', 'NSP-BASE-DEVREG-01', 'NSP-BASE-FLOW-01', 'NSP-BASE-GEO-01', 'NSP-BASE-LEGACY-01', 'NSP-BASE-MFA-01', 'NSP-BASE-PORTAL-01', 'NSP-BASE-REG-04', 'NSP-GUEST-MFA-01', 'NSP-INTUNE-MFA-03', 'NSP-RISK-SIGNIN-01', 'NSP-RISK-USER-01', 'NSP-SVC-LOC-01')
         # Missing MFACatchAll / ExternalRegistration slots, Apple Business Manager, or the unbound
         # TAP-only strength (REG-02, REG-03) block the rest.
         $refused.Count | Should -Be 9

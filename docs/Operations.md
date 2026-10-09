@@ -144,6 +144,7 @@ results show who it would affect before anyone is blocked.
 |---|---|---|
 | `NSP-BASE-GEO-01`, `-MFA-01`, `-BLOCK-01` | Home country only; MFA away from the office; office-only staff. | `BLOCK-01` is held while the tenant has no trusted location (it would block everywhere). |
 | `NSP-BASE-REG-01` (v2) | Registering MFA methods is **blocked** outside trusted locations (ExternalRegistration exempt). Was MFA: an adversary-in-the-middle session has already passed MFA. | An On v1 policy becomes a block as soon as the update runs; the plan says so. Held without a trusted location. |
+| `NSP-BASE-REG-04` | At trusted locations, registering MFA methods needs the user's current MFA; someone with no methods yet (new, or after "Require re-register MFA") may still register. Goes with REG-01 and REG-02. | Confirm in the dev tenant that a user with no methods can register at the office. |
 | `NSP-BASE-LEGACY-01` | Blocks legacy authentication (ActiveSync, POP, IMAP, SMTP AUTH). | Scanners or apps sending mail with basic auth: service accounts, or exclude them on the policy. |
 | `NSP-BASE-FLOW-01` | Blocks device code sign-in and authentication transfer. | Teams Rooms, shared devices, some command-line tools: exclude them on the policy. |
 | `NSP-BASE-DEVREG-01` | MFA to register or join a device. | Set Entra ID > Devices > Device settings > "Require MFA to register or join devices" to **No**, or the policy is not enforced properly. The tool does not read that setting. |
@@ -286,8 +287,8 @@ How registering MFA methods is protected is a per-tenant choice:
 
 | `-Registration` | Policy | Effect |
 |---|---|---|
-| `TrustedLocations` (default) | `NSP-BASE-REG-01` | Registration blocked outside trusted locations, unless in ExternalRegistration (the supervised exception, for example a remote user replacing a phone). An MFA grant was not enough: an adversary-in-the-middle session has already passed MFA. |
-| `TapOutsideTrusted` | `NSP-BASE-REG-02` | A Temporary Access Pass to register outside trusted locations. |
+| `TrustedLocations` (default) | `NSP-BASE-REG-01` + `REG-04` | At the office, the user's current MFA (someone with no methods yet, new or after "Require re-register MFA", may register there). Registration blocked outside trusted locations, unless in ExternalRegistration (the supervised exception, for example a remote user replacing a phone). An MFA grant was not enough: an adversary-in-the-middle session has already passed MFA. |
+| `TapOutsideTrusted` | `NSP-BASE-REG-02` + `REG-04` | At the office, the user's current MFA, as above. Outside, only a Temporary Access Pass: a stolen session that passed MFA another way does not meet the TAP strength, and a remote user replacing a phone gets a TAP from the helpdesk. |
 | `TapEverywhere` | `NSP-BASE-REG-03` | A Temporary Access Pass to register anywhere (no static office IP). Users adding a new phone need one too. |
 
 ```powershell

@@ -146,6 +146,10 @@
   - **NSP-BASE-REG-01 v2 blocks** registration outside trusted locations instead of requiring
     MFA: an adversary-in-the-middle session has already passed MFA. Recorded as a parity
     divergence.
+  - **NSP-BASE-REG-04**: at trusted locations, registration needs the user's current MFA; someone
+    with no methods yet may still register there. Selected with REG-01 (`TrustedLocations`) and
+    REG-02 (`TapOutsideTrusted`), so TapOutsideTrusted means MFA at the office and only a Temporary
+    Access Pass elsewhere. A definition's `Option` may now name several values.
   - **Definition format.** `UserRiskLevels`, `AuthenticationFlows`, guest and external user
     types, `Session.PersistentBrowser`, sign-in frequency "every time", and Microsoft's built-in
     authentication strengths; the canonical comparison understands all of them. Nine more admin

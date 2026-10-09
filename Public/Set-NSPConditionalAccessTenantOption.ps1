@@ -16,6 +16,8 @@ function Set-NSPConditionalAccessTenantOption {
           - TapEverywhere: NSP-BASE-REG-03. A Temporary Access Pass to register anywhere, for
             offices without a static IP address. Users who already have MFA need one too, to add
             or change a method.
+        TrustedLocations and TapOutsideTrusted also select NSP-BASE-REG-04: at trusted locations,
+        registration needs the user's current MFA (someone with no methods yet may still register).
         Both TAP options use the TAP-only authentication strength (one-time or multi-use), which
         the plan creates or binds, and need the Temporary Access Pass method enabled (preflight).
 

@@ -82,7 +82,7 @@ the key does not cover (as with `Allow Access - ONLY USA` for `NSP-BASE-GEO-01`)
 A definition with `Option = '<Name>=<Value>'` is one of several alternatives. Only the one the
 tenant profile chooses is planned (`Set-NSPConditionalAccessTenantOption`; the table and defaults
 are in `Get-NSPConditionalAccessOption`). Today: `Registration` chooses between
-`NSP-BASE-REG-01` (`TrustedLocations`, the default), `NSP-BASE-REG-02` (`TapOutsideTrusted`),
+`NSP-BASE-REG-01` (`TrustedLocations`), `NSP-BASE-REG-02` (`TapOutsideTrusted`, the default),
 and `NSP-BASE-REG-03` (`TapEverywhere`); `AdminMfa` between `NSP-ADMIN-MFA-01` (`Mfa`) and
 `NSP-ADMIN-MFA-02` (`PhishingResistant`). An option can also switch a policy on or off:
 `ServiceAccountLocations=TrustedOnly` selects `NSP-SVC-LOC-01`, and `RiskPolicies=On` selects

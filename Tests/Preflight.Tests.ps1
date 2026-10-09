@@ -144,6 +144,8 @@ Describe 'Test-NSPConditionalAccessTenant' {
     It 'has no errors or warnings for a clean tenant' {
         $inventory = Get-TestInventory -Policies @(Get-TestPolicy 'Good block' -Controls 'block' -Exclude 'u-bg', 'u-sync')
         $inventory.MissingApplications = @()
+        # The default registration mode (TapOutsideTrusted) needs the Temporary Access Pass method.
+        $inventory | Add-Member -NotePropertyName TemporaryAccessPass -NotePropertyValue @{ Available = $true; State = 'enabled'; IsUsableOnce = $false; IncludeTargets = @(@{ Id = 'all_users' }) } -Force
         @(Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile) | Where-Object Severity -ne 'Info') | Should -BeNullOrEmpty
     }
 

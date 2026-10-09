@@ -65,5 +65,8 @@
     },
     "Named": {}
   },
-  "MissingCountries": []
+  "MissingCountries": [],
+  "Options": {
+    "Registration": "TrustedLocations"
+  }
 }

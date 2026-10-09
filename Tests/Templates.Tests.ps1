@@ -46,6 +46,40 @@ Describe 'Tenant options' {
     }
 }
 
+Describe 'Registration default and travel session length (2026-10-09)' {
+    It 'defaults to TapOutsideTrusted: TAP off-site and MFA at the office, both registration policies asking for a fresh sign-in' {
+        $tenantProfile = Get-Profile
+        $tenantProfile.PSObject.Properties.Remove('Options')
+        $selected = @(Get-Selected $tenantProfile | Where-Object { $_ -like 'NSP-BASE-REG-*' })
+        $selected | Should -Be @('NSP-BASE-REG-02', 'NSP-BASE-REG-04')
+        foreach ($id in 'NSP-BASE-REG-02', 'NSP-BASE-REG-03') {
+            $definition = Get-NSPConditionalAccessDefinition -Id $id
+            $definition['Version'] | Should -Be 2
+            $definition['Session']['SignInFrequency']['EveryTime'] | Should -BeTrue
+        }
+    }
+
+    It 'gives travelers a 3-day session by default, sent as days, and keeps an explicit length' {
+        $tenantProfile = Get-Profile
+        $tenantProfile | Add-Member -NotePropertyName Travel -NotePropertyValue ([pscustomobject]@{ Entries = [pscustomobject]@{ FR = [pscustomobject]@{ Kind = 'Country'; Name = 'France'; Countries = @('FR'); Ids = @('g-fr') } } }) -Force
+        $session = InModuleScope NSP.M365.ConditionalAccess -Parameters @{ p = $tenantProfile } { param($p) @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $p | Where-Object { $_['Id'] -eq 'NSP-TRAVEL-SESSION-01' })[0] }
+        $session['Session']['SignInFrequency'].Value | Should -Be 3
+        $session['Session']['SignInFrequency'].Type | Should -Be 'days'
+        $session['Description'] | Should -Match 'every 3 days'
+        $tenantProfile.Travel | Add-Member -NotePropertyName SessionHours -NotePropertyValue 12
+        $session = InModuleScope NSP.M365.ConditionalAccess -Parameters @{ p = $tenantProfile } { param($p) @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $p | Where-Object { $_['Id'] -eq 'NSP-TRAVEL-SESSION-01' })[0] }
+        $session['Session']['SignInFrequency'].Value | Should -Be 12
+        $session['Session']['SignInFrequency'].Type | Should -Be 'hours'
+    }
+
+    It 'no longer writes the default session length into a profile' {
+        $path = Join-Path $TestDrive 'travel-default.json'
+        Copy-Item (Join-Path $script:fixtures 'TenantProfile.json') $path
+        Add-NSPConditionalAccessTravel -TenantProfile $path -Country 'FR' -Confirm:$false | Out-Null
+        (Get-Content $path -Raw | ConvertFrom-Json).Travel.PSObject.Properties['SessionHours'] | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'New definition fields as Graph bodies' {
     It 'sends authentication flows as one comma-separated string' {
         (Resolve-Template 'NSP-BASE-FLOW-01').conditions.authenticationFlows.transferMethods | Should -Be 'deviceCodeFlow,authenticationTransfer'

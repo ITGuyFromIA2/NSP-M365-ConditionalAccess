@@ -109,8 +109,8 @@ Describe 'TravelMFA lifecycle' {
         $travel.grantControls.builtInControls | Should -Be @('block')
         $session = $script:t.Fake.Policies[(Get-OwnedId $script:t 'NSP-TRAVEL-SESSION-01')]
         $session.state | Should -Be 'enabled'
-        $session.sessionControls.signInFrequency.value | Should -Be 12
-        $session.sessionControls.signInFrequency.type | Should -Be 'hours'
+        $session.sessionControls.signInFrequency.value | Should -Be 3
+        $session.sessionControls.signInFrequency.type | Should -Be 'days'
         Get-GeoExcludedGroup $script:t | Should -Be @($travelProfile.Travel.Entries.FR.Ids)
     }
 

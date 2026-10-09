@@ -9,9 +9,9 @@ function Set-NSPConditionalAccessTenantOption {
         replacement is On, so there is no gap.
 
         -Registration:
-          - TrustedLocations (default): NSP-BASE-REG-01. Registration is blocked outside
+          - TrustedLocations: NSP-BASE-REG-01. Registration is blocked outside
             trusted locations, unless in the ExternalRegistration group.
-          - TapOutsideTrusted: NSP-BASE-REG-02. A Temporary Access Pass to register outside
+          - TapOutsideTrusted (default): NSP-BASE-REG-02. A Temporary Access Pass to register outside
             trusted locations.
           - TapEverywhere: NSP-BASE-REG-03. A Temporary Access Pass to register anywhere, for
             offices without a static IP address. Users who already have MFA need one too, to add

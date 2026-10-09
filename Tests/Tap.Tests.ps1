@@ -166,7 +166,7 @@ Describe 'Temporary Access Pass preflight' {
         $script:profileFor = {
             param([string]$Registration)
             $p = Get-Content (Join-Path $script:fixtures 'TenantProfile.json') -Raw | ConvertFrom-Json
-            if ($Registration) { $p | Add-Member -NotePropertyName Options -NotePropertyValue ([pscustomobject]@{ Registration = $Registration }) }
+            if ($Registration) { $p | Add-Member -NotePropertyName Options -NotePropertyValue ([pscustomobject]@{ Registration = $Registration }) -Force }
             $p
         }
         function Get-TapFinding {

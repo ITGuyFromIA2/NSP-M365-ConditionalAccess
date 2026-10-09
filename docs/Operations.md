@@ -287,8 +287,8 @@ How registering MFA methods is protected is a per-tenant choice:
 
 | `-Registration` | Policy | Effect |
 |---|---|---|
-| `TrustedLocations` (default) | `NSP-BASE-REG-01` + `REG-04` | At the office, the user's current MFA (someone with no methods yet, new or after "Require re-register MFA", may register there). Registration blocked outside trusted locations, unless in ExternalRegistration (the supervised exception, for example a remote user replacing a phone). An MFA grant was not enough: an adversary-in-the-middle session has already passed MFA. |
-| `TapOutsideTrusted` | `NSP-BASE-REG-02` + `REG-04` | At the office, the user's current MFA, as above. Outside, only a Temporary Access Pass: a stolen session that passed MFA another way does not meet the TAP strength, and a remote user replacing a phone gets a TAP from the helpdesk. |
+| `TrustedLocations` | `NSP-BASE-REG-01` + `REG-04` | At the office, the user's current MFA (someone with no methods yet, new or after "Require re-register MFA", may register there). Registration blocked outside trusted locations, unless in ExternalRegistration (the supervised exception, for example a remote user replacing a phone). An MFA grant was not enough: an adversary-in-the-middle session has already passed MFA. |
+| `TapOutsideTrusted` (default) | `NSP-BASE-REG-02` + `REG-04` | At the office, the user's current MFA, as above. Outside, only a Temporary Access Pass: a stolen session that passed MFA another way does not meet the TAP strength, and a remote user replacing a phone gets a TAP from the helpdesk. |
 | `TapEverywhere` | `NSP-BASE-REG-03` | A Temporary Access Pass to register anywhere (no static office IP). Users adding a new phone need one too. |
 
 ```powershell
@@ -333,7 +333,7 @@ Then, in order. Each step is a normal plan and run:
    on a DC (see [Hybrid groups](#hybrid-groups-create-sync-bind)).
 2. **Plan again** (the dashboard does this as its next step). It proposes the travel policy
    (`NSP-TRAVEL-HR-01` or `NSP-TRAVEL-TRIP-01`) and `NSP-TRAVEL-SESSION-01` (MFA, and sign in
-   again every 12 hours). While `NSP-BASE-GEO-01` is On, both are created **On**, and GEO-01
+   again every 3 days). While `NSP-BASE-GEO-01` is On, both are created **On**, and GEO-01
    excludes the travel group in the same run, after them (it depends on them). Approve all three
    and run. The traveler can sign in from the allowed countries as soon as the run finishes.
 3. Put the traveler in the group: the `_azure` group straight away, or the AD group once it has

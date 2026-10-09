@@ -353,7 +353,7 @@ dev tenant; `docs/Operations.md` has the commands.
 | Travel created On with the GEO-01 exclusion in one run (country names in group and policy names) | Pending |
 | Generated on-prem group script on a DC: Gallery install of NSP.Bootstrap and NSP.ActiveDirectory, `Invoke-NSPElevated`, `Select-NSPADOrganizationalUnit`, `New-NSPADGroup`, delta sync offer | Pending (offline: runs with the real modules against stand-in AD cmdlets; parses and cancels cleanly in 5.1) |
 | Policy targets: exclude a user from GEO-01, include a group in ADMIN-MFA-01, add a service account | Pending |
-| Baseline templates (2026-10-09): Graph accepts `authenticationFlows`, guest-type objects, `userRiskLevels`, persistent browser, "every time", built-in strengths; REG-01 v2 block; license read (`subscribedSkus`) | Pending (offline: round trip through the run and re-plan) |
+| Baseline templates (2026-10-09): Graph accepts `authenticationFlows`, guest-type objects, `userRiskLevels`, persistent browser, "every time" (including on the registration action, REG-02 and REG-03 v2), built-in strengths; REG-01 v2 block; license read (`subscribedSkus`) | Pending (offline: round trip through the run and re-plan) |
 | `NSP-BASE-REG-04`: a user with no methods (new, or after "Require re-register MFA") can register at a trusted location under its MFA grant | Pending (the user's experience with this setup says yes) |
 
 ## Draft policy codes (from the legacy set)
@@ -405,7 +405,9 @@ legacy wizard is recorded in `Tests\Fixtures\LegacyParity\Divergences.psd1`. Wit
 half: at trusted locations registration needs the user's current MFA, while someone with no
 methods yet (new, or after "Require re-register MFA") may still register there, as the user has
 seen with this setup. So TapOutsideTrusted is MFA at the office and only a Temporary Access Pass
-elsewhere. Plan safeguards: a
+elsewhere, and it is now the **default** registration mode (the user, 2026-10-09). REG-02 and REG-03
+v2 sign in every time. Travelers' session is now 3 days (was 12 hours), and the default is no
+longer written into profiles. Plan safeguards: a
 block policy that exempts trusted locations is held while the tenant has none, a policy for the
 service accounts is held while the profile has none, and an On policy that an update turns into a
 block is called out in the plan. Definition format gained `UserRiskLevels`,

@@ -304,7 +304,7 @@ function Get-NSPConditionalAccessDashboardTask {
         [pscustomobject]@{ Id = 'ProtectRegistration'; Label = 'Protect MFA setup'; Help = 'Choose how people may register MFA: at the office, or with a Temporary Access Pass.'; Action = {
                 param($s)
                 Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
-                $current = 'TrustedLocations'
+                $current = (Get-NSPConditionalAccessOption).Registration.Default
                 $options = Get-NSPConditionalAccessMapValue $s.State.Profile 'Options'
                 if ($options -and (Get-NSPConditionalAccessMapValue $options 'Registration')) { $current = Get-NSPConditionalAccessMapValue $options 'Registration' }
                 Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Protect MFA setup (security-info registration)' -Text @(

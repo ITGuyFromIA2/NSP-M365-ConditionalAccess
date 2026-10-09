@@ -8,9 +8,10 @@ function Get-NSPConditionalAccessOption {
         Set-NSPConditionalAccessTenantOption. Each option has a Help line and one per value.
 
         Registration: how security-information registration is protected.
-          - TrustedLocations (default): NSP-BASE-REG-01, registration blocked outside trusted
+          - TrustedLocations: NSP-BASE-REG-01, registration blocked outside trusted
             locations unless in the ExternalRegistration group.
-          - TapOutsideTrusted: NSP-BASE-REG-02, a Temporary Access Pass outside trusted locations.
+          - TapOutsideTrusted (default since 2026-10-09): NSP-BASE-REG-02, a Temporary Access Pass
+            outside trusted locations.
           - TapEverywhere: NSP-BASE-REG-03, a Temporary Access Pass everywhere (offices without a
             static IP address).
           With TrustedLocations and TapOutsideTrusted, NSP-BASE-REG-04 asks for the user's current
@@ -30,7 +31,7 @@ function Get-NSPConditionalAccessOption {
     param()
     @{
         Registration = @{
-            Default = 'TrustedLocations'; Values = @('TrustedLocations', 'TapOutsideTrusted', 'TapEverywhere')
+            Default = 'TapOutsideTrusted'; Values = @('TrustedLocations', 'TapOutsideTrusted', 'TapEverywhere')
             Help = 'How people may register MFA methods.'
             ValueHelp = @{
                 TrustedLocations = 'At the office with current MFA; blocked elsewhere (NSP-BASE-REG-01, REG-04).'

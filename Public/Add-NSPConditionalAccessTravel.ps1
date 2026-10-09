@@ -14,6 +14,9 @@ function Add-NSPConditionalAccessTravel {
         allowing every listed country (layovers included). Trip numbers are never reused. After
         the end date, the plan retires the trip.
 
+        -SessionHours sets how often travelers sign in again (NSP-TRAVEL-SESSION-01). Left unset,
+        it follows the module's default: 72 hours, sent to Graph as 3 days.
+
         A travel group is excluded from NSP-BASE-GEO-01 only while its travel policy is On. When
         NSP-BASE-GEO-01 is On, the travel policies are created On and the exclusion follows in the
         same run, so the traveler can sign in abroad as soon as it finishes. Keep each traveler in
@@ -35,7 +38,7 @@ function Add-NSPConditionalAccessTravel {
     $content = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json
     $homeCountry = [string]$content.HomeCountry
     $countries = @($Country | ForEach-Object { $_.ToUpperInvariant() } | Select-Object -Unique)
-    if (-not $content.Travel) { $content | Add-Member -NotePropertyName Travel -NotePropertyValue ([pscustomobject]@{ SessionHours = 12; NextTripNumber = 1; Entries = [pscustomobject]@{} }) }
+    if (-not $content.Travel) { $content | Add-Member -NotePropertyName Travel -NotePropertyValue ([pscustomobject]@{ NextTripNumber = 1; Entries = [pscustomobject]@{} }) }
     if (-not $content.Travel.Entries) { $content.Travel | Add-Member -NotePropertyName Entries -NotePropertyValue ([pscustomobject]@{}) -Force }
     if ($PSBoundParameters.ContainsKey('SessionHours')) { $content.Travel | Add-Member -NotePropertyName SessionHours -NotePropertyValue $SessionHours -Force }
     $now = (Get-Date).ToUniversalTime().ToString('o')

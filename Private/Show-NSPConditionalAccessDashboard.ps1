@@ -45,7 +45,7 @@ function Show-NSPConditionalAccessDashboard {
     $defaultsText = if (-not $defaults -or -not (Get-NSPConditionalAccessMapValue $defaults 'Available')) { @('unknown (take an inventory)', 'Muted') }
     elseif (Get-NSPConditionalAccessMapValue $defaults 'IsEnabled') { @('ON (turned off when enforcing)', 'Warning') }
     else { @('off', 'Success') }
-    $registration = 'TrustedLocations'
+    $registration = (Get-NSPConditionalAccessOption).Registration.Default
     $options = Get-NSPConditionalAccessMapValue $state.Profile 'Options'
     if ($options -and (Get-NSPConditionalAccessMapValue $options 'Registration')) { $registration = Get-NSPConditionalAccessMapValue $options 'Registration' }
     $open = @($state.RunsNeedingAttention).Count

@@ -150,6 +150,13 @@
     with no methods yet may still register there. Selected with REG-01 (`TrustedLocations`) and
     REG-02 (`TapOutsideTrusted`), so TapOutsideTrusted means MFA at the office and only a Temporary
     Access Pass elsewhere. A definition's `Option` may now name several values.
+  - **TapOutsideTrusted is the default registration mode.** A profile that never chose one now
+    plans REG-02 and REG-04 (REG-01 shows as Replaced until turned off), and its preflight checks
+    the Temporary Access Pass method. REG-02 and REG-03 v2 ask for a fresh sign-in every time, so
+    a session that once used a pass cannot be replayed to register.
+- Travel: travelers sign in again every **3 days** (was 12 hours), sent as days. The default is
+  no longer written into the profile, so it follows the module; an explicit `-SessionHours` or an
+  imported length still wins.
   - **Definition format.** `UserRiskLevels`, `AuthenticationFlows`, guest and external user
     types, `Session.PersistentBrowser`, sign-in frequency "every time", and Microsoft's built-in
     authentication strengths; the canonical comparison understands all of them. Nine more admin

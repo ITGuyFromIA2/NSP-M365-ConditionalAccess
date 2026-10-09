@@ -7,7 +7,7 @@ function Get-NSPConditionalAccessTravelDefinition {
           - NSP-TRAVEL-<ISO>-01 / NSP-TRAVEL-TRIP-<NN>: the entry's travel group is blocked everywhere
             except the home country and the entry's countries (every stop, for a trip).
           - NSP-TRAVEL-SESSION-01: every active travel group must use MFA, with a sign-in frequency
-            of Travel.SessionHours (default 12).
+            of Travel.SessionHours (default 72, sent as 3 days; whole days are sent as days).
         NSP-BASE-GEO-01 excludes a travel group only once its travel policy is On
         ({TravelGroups:Enforced}), so there is never a window without a country restriction.
         DefaultState is report-only, but the planner creates travel policies On while
@@ -47,12 +47,15 @@ function Get-NSPConditionalAccessTravelDefinition {
     }
     if ($active.Count) {
         $hours = Get-NSPConditionalAccessMapValue (Get-NSPConditionalAccessMapValue $TenantProfile 'Travel') 'SessionHours'
-        if (-not $hours) { $hours = 12 }
+        if (-not $hours) { $hours = 72 }
+        # Whole days are sent as days (72 hours -> 3 days), as an operator would set it in the portal.
+        $frequency = if ($hours % 24 -eq 0) { @{ Value = [int]($hours / 24); Type = 'days' } } else { @{ Value = [int]$hours; Type = 'hours' } }
+        $length = "$($frequency.Value) $(if ($frequency.Value -eq 1) { $frequency.Type.TrimEnd('s') } else { $frequency.Type })"
         @{
             Id = 'NSP-TRAVEL-SESSION-01'
             Name = 'Travel: MFA and session length for travelers'
             Version = 1
-            Description = "Every active travel group must use MFA and sign in again every $hours hour(s)."
+            Description = "Every active travel group must use MFA and sign in again every $length."
             DefaultState = 'reportOnly'
             Users = @{
                 IncludeGroups = @('{TravelGroups:Active}')
@@ -60,7 +63,7 @@ function Get-NSPConditionalAccessTravelDefinition {
             }
             Applications = @{ Include = @('All') }
             Grant = @{ Operator = 'OR'; BuiltInControls = @('mfa') }
-            Session = @{ SignInFrequency = @{ Value = [int]$hours; Type = 'hours' } }
+            Session = @{ SignInFrequency = $frequency }
         }
     }
 }

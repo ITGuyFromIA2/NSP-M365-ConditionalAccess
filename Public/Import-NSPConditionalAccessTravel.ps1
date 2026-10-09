@@ -50,7 +50,7 @@ function Import-NSPConditionalAccessTravel {
         $codes = @(Get-List $location 'countriesAndRegions')
         if ($codes.Count -eq 1) { $countryOf[[string](Get-Value $location 'id')] = [string]$codes[0] }
     }
-    if (-not $content.Travel) { $content | Add-Member -NotePropertyName Travel -NotePropertyValue ([pscustomobject]@{ SessionHours = 12; NextTripNumber = 1; Entries = [pscustomobject]@{} }) }
+    if (-not $content.Travel) { $content | Add-Member -NotePropertyName Travel -NotePropertyValue ([pscustomobject]@{ NextTripNumber = 1; Entries = [pscustomobject]@{} }) }
     if (-not $content.Travel.Entries) { $content.Travel | Add-Member -NotePropertyName Entries -NotePropertyValue ([pscustomobject]@{}) -Force }
     if (-not $content.NamedLocations.Countries) { $content.NamedLocations | Add-Member -NotePropertyName Countries -NotePropertyValue ([pscustomobject]@{}) -Force }
     $usedGroups = @{}

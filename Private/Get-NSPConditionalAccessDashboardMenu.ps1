@@ -95,7 +95,7 @@ function Get-NSPConditionalAccessDashboardMenu {
                             if ($purposes.ContainsKey($slot.Name)) { Write-NSPConsoleLine "                    $($purposes[$slot.Name])" -Role Muted }
                         }
                         Write-NSPConsoleSegment -Segment @(@('  Home country      ', 'Muted'), [string]$p.HomeCountry, @("   hybrid: $($p.Hybrid)", 'Muted'))
-                        $registration = if ($p.PSObject.Properties['Options'] -and $p.Options.Registration) { $p.Options.Registration } else { 'TrustedLocations (default)' }
+                        $registration = if ($p.PSObject.Properties['Options'] -and $p.Options.Registration) { $p.Options.Registration } else { "$((Get-NSPConditionalAccessOption).Registration.Default) (default)" }
                         Write-NSPConsoleSegment -Segment @(@('  MFA setup         ', 'Muted'), $registration)
                     }
                 }

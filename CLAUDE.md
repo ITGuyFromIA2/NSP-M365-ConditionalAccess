@@ -18,7 +18,9 @@ runbook. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model
 - **Windows PowerShell 5.1 is the floor.** No `??`, `?.`, ternary, or `-Parallel`.
 - **No client data in tracked files.** Tenant profiles, inventories, plans, and exports belong under
   ignored `Config/Local/` or `.nsp-conditionalaccess/`. `tools/Test-Repo.ps1` gates this; test data
-  uses reserved domains (`.example`, `.test`, `.invalid`).
+  uses reserved domains (`.example`, `.test`, `.invalid`). With `NSP-RepoTools` beside this repo, the
+  gate is `Find-NSPClientReference` against your local client token list (`tools/Add-ClientTokens.ps1`
+  fills it from the inventories); a fixture modeled on a client gets invented names and values.
 - **Nothing writes to a tenant outside an approved plan.** Planning and resolution are offline and
   pure. An unresolved reference throws; it is never dropped. Every write stage re-reads the tenant
   first and refuses a change the plan did not see.

@@ -17,15 +17,19 @@ No output means it passed.
     # RequireBreakGlassExclusion = $false   # only as a deliberate, reviewed exception
 
     Users = @{ IncludeUsers = @(); ExcludeUsers = @('{BreakGlass}')
-               IncludeGroups = @(); ExcludeGroups = @(); IncludeRoles = @(); ExcludeRoles = @() }
+               IncludeGroups = @(); ExcludeGroups = @(); IncludeRoles = @(); ExcludeRoles = @()
+               IncludeGuestsOrExternalUsers = @(); ExcludeGuestsOrExternalUsers = @() }
     Applications = @{ Include = @('All'); Exclude = @(); UserActions = @() }  # Include XOR UserActions
     Platforms = @{ Include = @(); Exclude = @() }
     Locations = @{ Include = @(); Exclude = @() }
     ClientAppTypes = @()
     SignInRiskLevels = @()
+    UserRiskLevels = @()
+    AuthenticationFlows = @()          # deviceCodeFlow, authenticationTransfer
 
     Grant = @{ Operator = 'OR'; BuiltInControls = @('mfa') }   # or AuthenticationStrength = '{Strength:TapOnly}'
-    Session = @{ SignInFrequency = @{ Value = 30; Type = 'days' } }
+    Session = @{ SignInFrequency = @{ Value = 30; Type = 'days' }    # or @{ EveryTime = $true }
+                PersistentBrowser = 'never' }                  # always | never
 }
 ```
 
@@ -34,8 +38,9 @@ Omit anything you don't use. Every value is either a **reference**, resolved per
 
 | Field | References | Keywords / values |
 |---|---|---|
-| `Users.IncludeUsers` | `{BreakGlass}` | `All`, `None`, `GuestsOrExternalUsers` |
+| `Users.IncludeUsers` | `{BreakGlass}`, `{ServiceAccounts}` (the plan holds the policy while there are none) | `All`, `None`, `GuestsOrExternalUsers` |
 | `Users.ExcludeUsers` | `{BreakGlass}`, `{ServiceAccounts}` | `GuestsOrExternalUsers` |
+| `Users.Include/ExcludeGuestsOrExternalUsers` | — | `internalGuest`, `b2bCollaborationGuest`, `b2bCollaborationMember`, `b2bDirectConnectUser`, `otherExternalUser`, `serviceProvider` (GDAP partners). Sent as Graph's object for all external tenants. |
 | `Users.Include/ExcludeGroups` | `{Group:<Slot>}`, `{TravelGroup:<Key>}`, `{TravelGroups:Active\|Enforced}` | — |
 | `Users.Include/ExcludeRoles` | `{Role:<Name>}` (see `Get-NSPConditionalAccessRoleTable`) | — |
 | `Applications.Include/Exclude` | `{App:<Service principal display name>}` | `All`, `None`, `Office365`, `MicrosoftAdminPortals` |
@@ -44,8 +49,12 @@ Omit anything you don't use. Every value is either a **reference**, resolved per
 | `Locations.Include/Exclude` | `{Location:<Name>}`, `{Country:<ISO>}`, `{Country:Home}` | `All`, `AllTrusted` |
 | `ClientAppTypes` | — | `all`, `browser`, `mobileAppsAndDesktopClients`, `exchangeActiveSync`, `easSupported`, `other` |
 | `SignInRiskLevels` | — | `low`, `medium`, `high`, `hidden`, `none` |
+| `UserRiskLevels` | — | the same values |
+| `AuthenticationFlows` | — | `deviceCodeFlow`, `authenticationTransfer` (sent as one comma-separated string) |
+| `Session.SignInFrequency` | — | `@{ Value = <n>; Type = 'hours' }` (or `'days'`), or only `@{ EveryTime = $true }` |
+| `Session.PersistentBrowser` | — | `always`, `never` |
 | `Grant.BuiltInControls` | — | `block` (alone), `mfa`, `compliantDevice`, `domainJoinedDevice`, `approvedApplication`, `compliantApplication`, `passwordChange` |
-| `Grant.AuthenticationStrength` | `{Strength:<Name>}` (see `Get-NSPConditionalAccessStrengthCatalog`; today `TapOnly`) | Not with `mfa` or `block`. `BuiltInControls` may then be empty. |
+| `Grant.AuthenticationStrength` | `{Strength:<Name>}` (see `Get-NSPConditionalAccessStrengthCatalog`: built-in `Mfa`, `PasswordlessMfa`, `PhishingResistant`; custom `TapOnly`) | Not with `mfa` or `block`. `BuiltInControls` may then be empty. |
 
 Group slots in use: `EnableMFA`, `RestrictExternal`, `MFACatchAll`, `ExternalRegistration`. A
 slot binds to one or more object IDs in the tenant profile: the synced group, plus the
@@ -74,9 +83,14 @@ A definition with `Option = '<Name>=<Value>'` is one of several alternatives. On
 tenant profile chooses is planned (`Set-NSPConditionalAccessTenantOption`; the table and defaults
 are in `Get-NSPConditionalAccessOption`). Today: `Registration` chooses between
 `NSP-BASE-REG-01` (`TrustedLocations`, the default), `NSP-BASE-REG-02` (`TapOutsideTrusted`),
-and `NSP-BASE-REG-03` (`TapEverywhere`).
+and `NSP-BASE-REG-03` (`TapEverywhere`); `AdminMfa` between `NSP-ADMIN-MFA-01` (`Mfa`) and
+`NSP-ADMIN-MFA-02` (`PhishingResistant`). An option can also switch a policy on or off:
+`ServiceAccountLocations=TrustedOnly` selects `NSP-SVC-LOC-01`, and `RiskPolicies=On` selects
+`NSP-RISK-SIGNIN-01` and `NSP-RISK-USER-01`; their defaults (`Anywhere`, `Off`) select nothing.
 
-`{Strength:<Name>}` binds to a custom authentication strength through the profile's
+A built-in strength (`Mfa`, `PasswordlessMfa`, `PhishingResistant`) has the same ID in every
+tenant and resolves to it directly, with nothing to bind. `{Strength:<Name>}` for a custom one binds
+through the profile's
 `AuthenticationStrengths`. The catalog defines its allowed combinations. The planner binds an
 existing custom strength with exactly those combinations, or creates one. A definition new with
 the module (no legacy file) starts its `Notes` with `New with the module`, which the parity

@@ -14,12 +14,14 @@ function Show-NSPConditionalAccessGuide {
     )
 
     $families = [ordered]@{
-        BASE = 'Baseline: what every client gets. MFA outside the office, sign-in only from the home country, office-only staff, and how people set up MFA.'
-        ADMIN = 'Administrators: MFA at every sign-in for anyone holding an admin role.'
+        BASE = 'Baseline: what every client gets. MFA outside the office, sign-in only from the home country, office-only staff, how people set up MFA, no legacy or device-code sign-ins, MFA to add a device, and admin portals for admins only.'
+        ADMIN = 'Administrators: MFA at every sign-in for anyone holding an admin role (phishing-resistant with the AdminMfa option), and shorter sessions.'
+        GUEST = 'Guests and external users: MFA. Partner technicians (GDAP) are not included.'
+        SVC = 'Service accounts: only from trusted locations, with the ServiceAccountLocations option.'
+        RISK = 'Entra ID Protection (needs Entra ID P2), with the RiskPolicies option: MFA on a risky sign-in, a password change for a high-risk user.'
         INTUNE = 'Mobile and Intune: phones and tablets, and device enrollment. Only for clients that use Intune.'
         TRAVEL = 'Travel: generated per country or trip. Lets a travel group sign in from abroad, with MFA, while the baseline blocks everyone else.'
     }
-
     if ($Page -eq 'Overview') {
         Write-NSPConditionalAccessTaskIntro -Session $Session -Title 'How it fits together' -Text @(
             'Conditional Access policies decide, at each sign-in, who must do what (MFA, a compliant device) or who is blocked.'
@@ -48,6 +50,8 @@ function Show-NSPConditionalAccessGuide {
             ,@('The office has a new public IP', 'Task: Update trusted locations.')
             ,@('How people set up MFA', 'Task: Protect MFA setup.')
             ,@('A user is in no MFA group', 'Task: Find users without MFA coverage.')
+            ,@('Leave someone out of one policy, or bring them in', 'Task: Change who a policy applies to.')
+            ,@('Admin MFA strength, service account locations, risk policies', 'All tools > Tenant profile > Tenant options.')
             ,@('A policy itself should behave differently', 'Edit its template (all clients), or ask before making a one-off.')
         )
         foreach ($row in $where) { Write-NSPConsoleSegment -Segment @(@(('  {0,-44}' -f $row[0]), 'Strong'), $row[1]) }

@@ -33,6 +33,16 @@ Describe 'Legacy parity' {
 
     It '<Id> resolves to the same body as legacy <LegacyName>' -ForEach $cases {
         $legacy = Get-Content (Join-Path $script:fixtureRoot "LegacyParity\$LegacyName.json") -Raw | ConvertFrom-Json
+        # Recorded, deliberate departures (Divergences.psd1) replace the legacy value first.
+        $divergence = (Import-PowerShellDataFile -Path (Join-Path $script:fixtureRoot 'LegacyParity\Divergences.psd1'))[$Id]
+        if ($divergence) {
+            foreach ($path in $divergence.Set.Keys) {
+                $parts = $path -split '\.'
+                $node = $legacy.Body
+                foreach ($part in $parts[0..($parts.Count - 2)]) { $node = $node.$part }
+                $node.($parts[-1]) = $divergence.Set[$path]
+            }
+        }
         $resolved = Get-NSPConditionalAccessDefinition -Id $Id |
             Resolve-NSPConditionalAccessPolicy -TenantProfile $script:tenantProfile -Directory $script:directory
 

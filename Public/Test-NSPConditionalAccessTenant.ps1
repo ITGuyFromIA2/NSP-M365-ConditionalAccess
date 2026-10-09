@@ -28,6 +28,9 @@ function Test-NSPConditionalAccessTenant {
           - AdminMfaNotEnforced: an admin role holder (not breakglass or a service account) is reached
             by no enforced policy that requires MFA for all apps at any location.
           - AdminRolesUnverified: admin role holders could not be read (Info when the inventory predates it).
+          - LicensesUnverified: RiskPolicies is On and the licenses could not be read (Info when the inventory predates it).
+        Error, also:
+          - RiskPoliciesUnlicensed: RiskPolicies is On and the tenant has no Entra ID P2.
         Info:
           - SyncedAdmin: admin accounts synced from on-premises (they should be cloud-only).
           - OrphanNamedLocation: an unreferenced duplicate of a bound country location (cleanup candidate).
@@ -224,6 +227,7 @@ function Test-NSPConditionalAccessTenant {
     $strengthUse = @{}
     foreach ($definition in $selected) {
         foreach ($reference in @(Get-NSPConditionalAccessDefinitionReference -Definition $definition | Where-Object Kind -eq 'Strength')) {
+            if ((Get-NSPConditionalAccessStrengthCatalog)[$reference.Name].BuiltInId) { continue }   # built in: nothing to bind
             if (-not $strengthUse.ContainsKey($reference.Name)) { $strengthUse[$reference.Name] = [System.Collections.Generic.List[string]]::new() }
             $strengthUse[$reference.Name].Add($definition['Id'])
         }
@@ -264,6 +268,18 @@ function Test-NSPConditionalAccessTenant {
             'Policies can still be deployed in report-only. The promotion plan turns Security Defaults off immediately before the first promotion, so the tenant is never left without MFA.')
     }
 
+    # Risk policies (RiskPolicies = On) need Entra ID P2: without it, Graph refuses them.
+    $riskOn = @($selected | Where-Object { $_['Option'] -eq 'RiskPolicies=On' })
+    if ($riskOn.Count) {
+        $licenses = Get-Value $Inventory 'Licenses'
+        $what = "RiskPolicies is On ($(@($riskOn | ForEach-Object { $_['Id'] }) -join ', '))"
+        if ($null -eq $licenses) { Add-Finding Info LicensesUnverified 'Licenses' "$what; the inventory predates the license check, so Entra ID P2 is unconfirmed. Take a new inventory." }
+        elseif (-not (Get-Value $licenses 'Available')) { Add-Finding Warning LicensesUnverified 'Licenses' "$what, but the licenses could not be read ($(Get-Value $licenses 'Reason'))." }
+        elseif (@(Get-List $licenses 'ServicePlans') -notcontains 'AAD_PREMIUM_P2') {
+            Add-Finding Error RiskPoliciesUnlicensed 'Entra ID P2' "$what, but the tenant has no Entra ID P2 (for example Microsoft 365 E5, or Entra ID P2 on its own). Set RiskPolicies back to Off, or license it."
+        }
+    }
+
     # Admins are covered by their role, not a group: an enforced policy must require MFA from them
     # at every sign-in (all apps, any location). NSP-ADMIN-MFA-01 does; so does Microsoft's own
     # admin MFA policy. Breakglass and service accounts are left out.
@@ -302,7 +318,10 @@ function Test-NSPConditionalAccessTenant {
             }
         }
         if ($notEnforced.Count) {
-            $fix = if ($reportOnly) { 'A report-only policy covers some of them: turn NSP-ADMIN-MFA-01 on.' } else { 'Deploy NSP-ADMIN-MFA-01 and turn it on.' }
+            # The admin MFA policy the AdminMfa option selects (NSP-ADMIN-MFA-01 or -02).
+            $adminPolicy = @($selected | Where-Object { $_['Id'] -like 'NSP-ADMIN-MFA-*' } | ForEach-Object { $_['Id'] })[0]
+            if (-not $adminPolicy) { $adminPolicy = 'NSP-ADMIN-MFA-01' }
+            $fix = if ($reportOnly) { "A report-only policy covers some of them: turn $adminPolicy on." } else { "Deploy $adminPolicy and turn it on." }
             Add-Finding Warning AdminMfaNotEnforced 'Admin roles' "$($notEnforced.Count) admin(s) are not required to use MFA at every sign-in: $($notEnforced -join '; '). $fix Coverage leaves cloud-only admins out of the MFA groups, so their role policy is what protects them."
         }
         $synced = @($admins | Where-Object { Get-Value $_ 'Synced' } | ForEach-Object { Get-Value $_ 'UserPrincipalName' })

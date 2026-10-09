@@ -43,17 +43,25 @@ Describe 'New-NSPConditionalAccessDeploymentPlan on the dev tenant' {
             'group-onprem:MFACatchAll' = 'CreateOnPremGroup'
             'group:MFACatchAll' = 'CreateGroup'
             'NSP-ADMIN-MFA-01' = 'Create'
+            'NSP-ADMIN-SESSION-01' = 'Create'
             'NSP-BASE-BLOCK-01' = 'AdoptOrReview'
+            'NSP-BASE-DEVREG-01' = 'Create'
+            'NSP-BASE-FLOW-01' = 'Create'
             'NSP-BASE-GEO-01' = 'AdoptOrReview'
+            'NSP-BASE-LEGACY-01' = 'Create'
             'NSP-BASE-MFA-01' = 'AdoptOrReview'
+            'NSP-BASE-PORTAL-01' = 'Create'
             'NSP-BASE-REG-01' = 'PendingPrerequisite'
+            'NSP-GUEST-MFA-01' = 'Create'
             'NSP-INTUNE-COMPLY-01' = 'BlockedPrerequisite'
             'NSP-INTUNE-COMPLY-02' = 'PendingPrerequisite'
             'NSP-INTUNE-ENROLL-01' = 'BlockedPrerequisite'
             'NSP-INTUNE-ENROLL-02' = 'PendingPrerequisite'
             'NSP-INTUNE-MFA-01' = 'PendingPrerequisite'
             'NSP-INTUNE-MFA-02' = 'BlockedPrerequisite'
+            'NSP-INTUNE-MFA-03' = 'Create'
         }
+        # Options at their defaults: no NSP-ADMIN-MFA-02, NSP-SVC-LOC-01, or NSP-RISK-* items.
         $cleanup = @($script:plan.Items | Where-Object Action -eq 'DeleteNamedLocation')
         @($script:plan.Items | Where-Object Action -ne 'DeleteNamedLocation' | ForEach-Object ItemId) | Should -Be @($expected.Keys)
         foreach ($id in $expected.Keys) { (Get-PlanItem $script:plan $id).Action | Should -Be $expected[$id] -Because $id }
@@ -229,7 +237,7 @@ Describe 'Plan decisions' {
 
     It 'approves by wildcard, passing over items with nothing to decide' {
         $changed = @(Set-NSPConditionalAccessPlanDecision -Plan $script:saved.Path -ItemId 'group*', 'NSP-BASE-*' -Decision Approve -Confirm:$false)
-        @($changed | ForEach-Object ItemId) | Should -Be @('group-onprem:ExternalRegistration', 'group:ExternalRegistration', 'group-onprem:MFACatchAll', 'group:MFACatchAll', 'NSP-BASE-BLOCK-01', 'NSP-BASE-GEO-01', 'NSP-BASE-MFA-01')
+        @($changed | ForEach-Object ItemId) | Should -Be @('group-onprem:ExternalRegistration', 'group:ExternalRegistration', 'group-onprem:MFACatchAll', 'group:MFACatchAll', 'NSP-BASE-BLOCK-01', 'NSP-BASE-DEVREG-01', 'NSP-BASE-FLOW-01', 'NSP-BASE-GEO-01', 'NSP-BASE-LEGACY-01', 'NSP-BASE-MFA-01', 'NSP-BASE-PORTAL-01')
         $reloaded = Get-Content $script:saved.Path -Raw | ConvertFrom-Json
         (Get-PlanItem $reloaded 'NSP-BASE-GEO-01').Decision | Should -Be 'Approved'
         (Get-PlanItem $reloaded 'NSP-BASE-GEO-01').DecisionRecord.By | Should -Be $env:USERNAME

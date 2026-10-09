@@ -4,8 +4,10 @@ function Get-NSPConditionalAccessRoleTable {
         Directory role names usable as {Role:<Name>} references, mapped to their role template IDs.
     .DESCRIPTION
         Role template IDs are the same in every tenant. This table covers the 16 roles the legacy
-        admin MFA policy targeted. The parity tests confirm it reproduces that policy's exact ID
-        set. Add roles here when a definition needs them.
+        admin MFA policy targeted (the parity tests confirm it reproduces that policy's exact ID
+        set), plus the other administrator roles NSP-BASE-PORTAL-01 lets into the admin portals.
+        The inventory checks every ID against the tenant's role templates. Add roles here when a
+        definition needs them.
     .EXAMPLE
         (Get-NSPConditionalAccessRoleTable)['GlobalAdministrator']
     #>
@@ -29,5 +31,15 @@ function Get-NSPConditionalAccessRoleTable {
         ApplicationAdministrator = '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3'
         CloudApplicationAdministrator = '158c047a-c907-4556-b7ef-446551a6b5f7'
         BillingAdministrator = 'b0f54661-2d74-4c50-afa3-1ec803f12efe'
+        # Not admin-MFA targets, but administrators NSP-BASE-PORTAL-01 lets into the admin portals.
+        GlobalReader = 'f2ef992c-3afb-46b9-b7cf-a126ee74c451'
+        SecurityReader = '5d6b6bb7-de71-4623-b4af-96380a352509'
+        ReportsReader = '4a5d8f65-41da-4de4-8968-e035b65339cf'
+        IntuneAdministrator = '3a2c62db-5318-420d-8d74-23affee5d9d5'
+        CloudDeviceAdministrator = '7698a772-787b-4ac8-901f-60d6b08affd2'
+        LicenseAdministrator = '4d6ac14f-3453-41d0-bef9-a3e0c569773a'
+        GroupsAdministrator = 'fdd7a751-b60b-444a-984c-02652fe8fa1c'
+        ComplianceAdministrator = '17315797-102d-40b4-93e0-432062caca18'
+        ExchangeRecipientAdministrator = '31392ffb-586c-42d1-9346-e59415a2cc4e'
     }
 }

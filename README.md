@@ -97,7 +97,7 @@ first write in any tenant, see [docs/FirstLiveRun.md](docs/FirstLiveRun.md).
 | | `Start-NSPConditionalAccess` | The dashboard. |
 | Discover | `Get-NSPConditionalAccessInventory` | Read-only snapshot (`-Save`). |
 | | `New-NSPConditionalAccessTenantProfile` | Build the tenant profile from a snapshot (`-Interactive`). |
-| | `Set-NSPConditionalAccessTenantOption` | Choose between alternative definitions (`-Registration TrustedLocations\|TapOutsideTrusted\|TapEverywhere`). |
+| | `Set-NSPConditionalAccessTenantOption` | Choose between alternative definitions: `-Registration`, `-AdminMfa`, `-ServiceAccountLocations`, `-RiskPolicies`. |
 | | `Add-`, `Get-`, `Remove-NSPConditionalAccessPolicyTarget` | Users and groups added to one policy's includes or excludes, and service accounts. |
 | | `Test-NSPConditionalAccessTenant` | Offline preflight: lockout risk, breakglass, service accounts, orphans. |
 | | `Test-NSPConditionalAccessBackendParity` | Read-only: REST and the Graph cmdlets see the same policies. |

@@ -353,6 +353,7 @@ dev tenant; `docs/Operations.md` has the commands.
 | Travel created On with the GEO-01 exclusion in one run (country names in group and policy names) | Pending |
 | Generated on-prem group script on a DC: Gallery install of NSP.Bootstrap and NSP.ActiveDirectory, `Invoke-NSPElevated`, `Select-NSPADOrganizationalUnit`, `New-NSPADGroup`, delta sync offer | Pending (offline: runs with the real modules against stand-in AD cmdlets; parses and cancels cleanly in 5.1) |
 | Policy targets: exclude a user from GEO-01, include a group in ADMIN-MFA-01, add a service account | Pending |
+| Baseline templates (2026-10-09): Graph accepts `authenticationFlows`, guest-type objects, `userRiskLevels`, persistent browser, "every time", built-in strengths; REG-01 v2 block; license read (`subscribedSkus`) | Pending (offline: round trip through the run and re-plan) |
 
 ## Draft policy codes (from the legacy set)
 
@@ -373,6 +374,37 @@ dev tenant; `docs/Operations.md` has the commands.
 Planned families: `TRAVEL` (above), `GUEST`, `SVC` (service accounts / workload identities),
 `RISK`; Part3 candidates `SESSION`, `LEGACY` (block legacy authentication). A read-only survey of a
 few client tenants (after Phase 3) should refine the list.
+
+**From the common baselines (decided 2026-10-09).** Reviewed against capolicies.com (its 73-policy
+download), AlexFilipin/ConditionalAccess, aollivierre/ConditionalAccess,
+UniFy-Endpoint/Conditional-Access-Baseline, and j0eyv/ConditionalAccessBaseline. Folded in what
+nearly all of them have:
+
+| Code | Policy | How it ships |
+|---|---|---|
+| `NSP-BASE-LEGACY-01` | Block legacy authentication | Every tenant |
+| `NSP-BASE-FLOW-01` | Block device code flow and authentication transfer | Every tenant |
+| `NSP-BASE-DEVREG-01` | MFA to register or join a device | Every tenant |
+| `NSP-BASE-PORTAL-01` | Admin portals for admin roles only (GDAP service providers excluded) | Every tenant |
+| `NSP-ADMIN-SESSION-01` | Admins: sign in every 12 hours, no persistent browser | Every tenant |
+| `NSP-GUEST-MFA-01` | MFA for guests and external users (not GDAP service providers) | Every tenant |
+| `NSP-INTUNE-MFA-03` | Fresh MFA to enroll any device in Intune | Every tenant (MFA-01 keeps its legacy shape) |
+| `NSP-ADMIN-MFA-02` | Phishing-resistant MFA for admins (built-in strength) | Option `AdminMfa=PhishingResistant`, replacing MFA-01 |
+| `NSP-SVC-LOC-01` | Service accounts only from trusted locations | Option `ServiceAccountLocations=TrustedOnly` |
+| `NSP-RISK-SIGNIN-01`, `NSP-RISK-USER-01` | Risky sign-in: MFA every time; high-risk user: MFA and password change | Option `RiskPolicies=On` (Entra ID P2; preflight `RiskPoliciesUnlicensed`) |
+
+Left out for now: per-platform compliant-device requirements, unmanaged-device session controls
+(device filters), token protection, agent and workload identities, Global Secure Access, and
+insider risk. They need mature Intune compliance or premium licenses.
+
+Also decided: `NSP-BASE-REG-01` v2 **blocks** registration outside trusted locations instead of
+requiring MFA (an adversary-in-the-middle session has already passed MFA). The departure from the
+legacy wizard is recorded in `Tests\Fixtures\LegacyParity\Divergences.psd1`. Plan safeguards: a
+block policy that exempts trusted locations is held while the tenant has none, a policy for the
+service accounts is held while the profile has none, and an On policy that an update turns into a
+block is called out in the plan. Definition format gained `UserRiskLevels`,
+`AuthenticationFlows`, `Users.Include/ExcludeGuestsOrExternalUsers`, `Session.PersistentBrowser`,
+`SignInFrequency = @{ EveryTime = $true }`, and Microsoft's built-in authentication strengths.
 
 ## Findings from the first dev-tenant run (2026-09-24)
 

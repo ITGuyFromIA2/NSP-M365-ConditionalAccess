@@ -9,8 +9,8 @@ function Set-NSPConditionalAccessTenantOption {
         replacement is On, so there is no gap.
 
         -Registration:
-          - TrustedLocations (default): NSP-BASE-REG-01. MFA to register outside trusted
-            locations, unless in the ExternalRegistration group.
+          - TrustedLocations (default): NSP-BASE-REG-01. Registration is blocked outside
+            trusted locations, unless in the ExternalRegistration group.
           - TapOutsideTrusted: NSP-BASE-REG-02. A Temporary Access Pass to register outside
             trusted locations.
           - TapEverywhere: NSP-BASE-REG-03. A Temporary Access Pass to register anywhere, for
@@ -18,13 +18,28 @@ function Set-NSPConditionalAccessTenantOption {
             or change a method.
         Both TAP options use the TAP-only authentication strength (one-time or multi-use), which
         the plan creates or binds, and need the Temporary Access Pass method enabled (preflight).
+
+        -AdminMfa: Mfa (default, NSP-ADMIN-MFA-01) or PhishingResistant (NSP-ADMIN-MFA-02: a
+        security key, Windows Hello, or a passkey). Switch only once every admin has one.
+
+        -ServiceAccountLocations: Anywhere (default) or TrustedOnly (NSP-SVC-LOC-01 blocks service
+        accounts outside trusted locations; the plan holds it until the tenant has a trusted
+        location and the profile has service accounts).
+
+        -RiskPolicies: Off (default) or On (NSP-RISK-SIGNIN-01 and NSP-RISK-USER-01; Entra ID P2,
+        which the preflight checks).
     .EXAMPLE
         Set-NSPConditionalAccessTenantOption -TenantProfile $profilePath -Registration TapEverywhere
+    .EXAMPLE
+        Set-NSPConditionalAccessTenantOption -TenantProfile $profilePath -AdminMfa PhishingResistant -RiskPolicies On
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)][string]$TenantProfile,
-        [ValidateSet('TrustedLocations', 'TapOutsideTrusted', 'TapEverywhere')][string]$Registration
+        [ValidateSet('TrustedLocations', 'TapOutsideTrusted', 'TapEverywhere')][string]$Registration,
+        [ValidateSet('Mfa', 'PhishingResistant')][string]$AdminMfa,
+        [ValidateSet('Anywhere', 'TrustedOnly')][string]$ServiceAccountLocations,
+        [ValidateSet('Off', 'On')][string]$RiskPolicies
     )
 
     $content = Get-Content -LiteralPath $TenantProfile -Raw | ConvertFrom-Json

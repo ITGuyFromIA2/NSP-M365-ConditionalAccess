@@ -321,6 +321,8 @@ function New-NSPConditionalAccessDeploymentPlan {
         }
     }
 
+    $hasTrustedLocation = [bool]@(Get-List $Inventory 'NamedLocations' | Where-Object { Get-Value $_ 'isTrusted' }).Count
+
     # --- Classify definitions ------------------------------------------------------------------
     $resolved = [System.Collections.Generic.List[object]]::new()
     $policyItems = [ordered]@{}
@@ -349,7 +351,8 @@ function New-NSPConditionalAccessDeploymentPlan {
                     elseif (-not $travel.Ids.Count) { $missing.Add(@{ Kind = 'TravelGroup'; Name = $reference.Name }) }
                 }
                 'Strength' {
-                    if (-not (Get-Value (Get-Value $TenantProfile 'AuthenticationStrengths') $reference.Name)) { $missing.Add(@{ Kind = 'Strength'; Name = $reference.Name }) }
+                    $builtIn = (Get-NSPConditionalAccessStrengthCatalog)[$reference.Name]
+                    if (-not ($builtIn -and $builtIn.BuiltInId) -and -not (Get-Value (Get-Value $TenantProfile 'AuthenticationStrengths') $reference.Name)) { $missing.Add(@{ Kind = 'Strength'; Name = $reference.Name }) }
                 }
                 'TravelGroups' {
                     # The session policy needs at least one travel group to exist.
@@ -358,6 +361,14 @@ function New-NSPConditionalAccessDeploymentPlan {
                     }
                 }
             }
+        }
+
+        # What would make the policy block more than it means to.
+        if (@(Get-List (Get-Value $def 'Users') 'IncludeUsers') -contains '{ServiceAccounts}' -and -not @(Get-List (Get-Value $TenantProfile 'ServiceAccounts') 'Ids').Count) {
+            $blocked.Add('It applies to the service accounts, and the tenant profile has none (add them with Change who a policy applies to)')
+        }
+        if (@(Get-List (Get-Value $def 'Grant') 'BuiltInControls') -contains 'block' -and @(Get-List (Get-Value $def 'Locations') 'Exclude') -contains 'AllTrusted' -and -not $hasTrustedLocation) {
+            $blocked.Add('It blocks everywhere except trusted locations, and the tenant has none, so it would block everywhere (add one with Update trusted locations)')
         }
 
         if ($blocked.Count) {
@@ -471,6 +482,12 @@ function New-NSPConditionalAccessDeploymentPlan {
             } else {
                 $action = 'AdoptOrReview'
                 $extra.Reason = "Existing policy '$($live.DisplayName)' matches by $($entry.Confidence). Approving adopts it, updates it to the definition$(if ($renamed) { ", and renames it to '$($entry.DisplayName)'" }). State stays $($live.State)."
+            }
+            # An On policy that becomes a block is enforced the moment the update runs, with no
+            # report-only stage (a template that changed its grant, such as NSP-BASE-REG-01 v2).
+            $liveGrant = @(Get-List (Get-Value $livePolicyById[$live.Id] 'grantControls') 'builtInControls')
+            if ($action -ne 'NoChange' -and $live.State -eq 'enabled' -and $liveGrant -notcontains 'block' -and @(Get-List (Get-Value $entry.Body 'grantControls') 'builtInControls') -contains 'block') {
+                $extra.Reason += ' This policy is On and the update makes it a block, enforced as soon as it runs. To watch it first, roll it back to report-only (Enforce > rollback), update it, and turn it on again later.'
             }
             # Removing an exclusion from a block policy blocks people; name them in the reason.
             if (@(Get-List (Get-Value $entry.Body 'grantControls') 'builtInControls') -contains 'block' -and $action -ne 'NoChange') {

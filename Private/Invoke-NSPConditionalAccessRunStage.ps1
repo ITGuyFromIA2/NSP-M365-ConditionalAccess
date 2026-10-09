@@ -88,10 +88,21 @@ function Invoke-NSPConditionalAccessRunStage {
                 $out[$section] = $null
             }
         }
+        # Guest and external user types are objects, sent as planned; a PATCH clears an unused one.
+        $users = if ($conditions.Contains('users')) { $conditions['users'] } else { $null }
+        foreach ($key in 'includeGuestsOrExternalUsers', 'excludeGuestsOrExternalUsers') {
+            if ($users -and $users.Contains($key)) { $out['users'][$key] = $users[$key] }
+            elseif ($ForPatch) { $out['users'][$key] = $null }
+        }
         $out['clientAppTypes'] = @('all')
         if ($conditions.Contains('clientAppTypes')) { $out['clientAppTypes'] = @($conditions['clientAppTypes']) }
         $out['signInRiskLevels'] = @()
         if ($conditions.Contains('signInRiskLevels')) { $out['signInRiskLevels'] = @($conditions['signInRiskLevels']) }
+        $out['userRiskLevels'] = @()
+        if ($conditions.Contains('userRiskLevels')) { $out['userRiskLevels'] = @($conditions['userRiskLevels']) }
+        # Authentication flows (device code, authentication transfer): a PATCH clears them when unused.
+        if ($conditions.Contains('authenticationFlows')) { $out['authenticationFlows'] = $conditions['authenticationFlows'] }
+        elseif ($ForPatch) { $out['authenticationFlows'] = $null }
         if ($ForPatch) {
             # Definitions have no device filter, so a PATCH clears it, unless the body carries one
             # (an undo restoring a policy's earlier state).

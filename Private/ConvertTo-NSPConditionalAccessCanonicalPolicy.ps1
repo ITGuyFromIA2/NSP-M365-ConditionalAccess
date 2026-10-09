@@ -13,7 +13,7 @@ function ConvertTo-NSPConditionalAccessCanonicalPolicy {
 
         An authentication strength compares by its ID ('grant.authenticationStrength').
         Anything Graph returns that the definition format cannot express (device filters,
-        terms of use, persistent browser, ...) is kept as
+        terms of use, ...) is kept as
         'unsupported.<path>' with its JSON. A definition never produces these, so they always
         show as differences, and adopting a policy cannot silently remove them.
     #>
@@ -68,6 +68,8 @@ function ConvertTo-NSPConditionalAccessCanonicalPolicy {
         platforms = @{ includePlatforms = 'platforms.includePlatforms'; excludePlatforms = 'platforms.excludePlatforms' }
         locations = @{ includeLocations = 'locations.includeLocations'; excludeLocations = 'locations.excludeLocations' }
     }
+    # Graph's flag enums come back as one comma-separated string; compare them as sets.
+    function Split-Flag { param($Value) @(([string]$Value) -split '\s*,\s*' | Where-Object { $_ }) }
     $conditions = Get-Value $Policy 'conditions'
     foreach ($section in Get-Keys $conditions) {
         if ($section -like '*@odata*') { continue }
@@ -75,11 +77,25 @@ function ConvertTo-NSPConditionalAccessCanonicalPolicy {
         if ($known.ContainsKey($section)) {
             foreach ($key in Get-Keys $value) {
                 if ($key -like '*@odata*') { continue }
-                if ($known[$section].ContainsKey($key)) { Add-CanonicalField $known[$section][$key] (Get-Value $value $key) }
-                else { Add-Unsupported "conditions.$section.$key" (Get-Value $value $key) }
+                $item = Get-Value $value $key
+                if ($known[$section].ContainsKey($key)) { Add-CanonicalField $known[$section][$key] $item }
+                elseif ($section -eq 'users' -and $key -in 'includeGuestsOrExternalUsers', 'excludeGuestsOrExternalUsers') {
+                    # Guest and external user types, across all external tenants (the only scope a definition sets).
+                    if (Test-Empty $item) { continue }
+                    Add-CanonicalField "users.$key" (Split-Flag (Get-Value $item 'guestOrExternalUserTypes'))
+                    $tenants = Get-Value $item 'externalTenants'
+                    if (-not (Test-Empty $tenants) -and (Get-Value $tenants 'membershipKind') -ne 'all') { Add-Unsupported "conditions.users.$key.externalTenants" $tenants }
+                }
+                else { Add-Unsupported "conditions.$section.$key" $item }
             }
-        } elseif ($section -in 'clientAppTypes', 'signInRiskLevels') {
+        } elseif ($section -in 'clientAppTypes', 'signInRiskLevels', 'userRiskLevels') {
             Add-CanonicalField $section $value
+        } elseif ($section -eq 'authenticationFlows') {
+            foreach ($key in Get-Keys $value) {
+                if ($key -like '*@odata*') { continue }
+                if ($key -eq 'transferMethods') { Add-CanonicalField 'authenticationFlows.transferMethods' (Split-Flag (Get-Value $value $key)) }
+                else { Add-Unsupported "conditions.authenticationFlows.$key" (Get-Value $value $key) }
+            }
         } else {
             Add-Unsupported "conditions.$section" $value
         }
@@ -106,11 +122,18 @@ function ConvertTo-NSPConditionalAccessCanonicalPolicy {
         $value = Get-Value $session $key
         if ($key -eq 'signInFrequency') {
             if (-not (Test-Empty $value) -and (Get-Value $value 'isEnabled') -ne $false) {
-                Add-CanonicalField 'session.signInFrequency' "$(Get-Value $value 'value') $(Get-Value $value 'type')" -Scalar
                 $interval = Get-Value $value 'frequencyInterval'
-                if ($interval -and $interval -ne 'timeBased') { Add-Unsupported 'sessionControls.signInFrequency.frequencyInterval' $interval }
+                if ($interval -eq 'everyTime') { Add-CanonicalField 'session.signInFrequency' 'everyTime' -Scalar }
+                else {
+                    Add-CanonicalField 'session.signInFrequency' "$(Get-Value $value 'value') $(Get-Value $value 'type')" -Scalar
+                    if ($interval -and $interval -ne 'timeBased') { Add-Unsupported 'sessionControls.signInFrequency.frequencyInterval' $interval }
+                }
                 $authType = Get-Value $value 'authenticationType'
                 if ($authType -and $authType -ne 'primaryAndSecondaryAuthentication') { Add-Unsupported 'sessionControls.signInFrequency.authenticationType' $authType }
+            }
+        } elseif ($key -eq 'persistentBrowser') {
+            if (-not (Test-Empty $value) -and (Get-Value $value 'isEnabled') -ne $false -and (Get-Value $value 'mode')) {
+                Add-CanonicalField 'session.persistentBrowser' (Get-Value $value 'mode') -Scalar
             }
         } else {
             Add-Unsupported "sessionControls.$key" $value

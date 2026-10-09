@@ -76,6 +76,9 @@ function Resolve-NSPConditionalAccessReference {
             $id
         }
         'Strength' {
+            # Microsoft's built-in strengths have the same ID everywhere; nothing is bound.
+            $builtIn = (Get-NSPConditionalAccessStrengthCatalog)[$Name]
+            if ($builtIn -and $builtIn.BuiltInId) { return $builtIn.BuiltInId }
             $strengths = Get-NSPConditionalAccessMapValue $TenantProfile 'AuthenticationStrengths'
             $id = Get-NSPConditionalAccessMapValue $strengths $Name
             if (-not $id) { throw "$Context : {Strength:$Name} has no authentication strength bound in the tenant profile." }

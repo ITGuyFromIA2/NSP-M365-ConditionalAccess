@@ -120,8 +120,8 @@ function Test-NSPConditionalAccessDefinition {
 
         $users = $d['Users']
         $hasUserTarget = $users -is [System.Collections.IDictionary] -and (
-            (Get-ItemCount $users['IncludeUsers']) + (Get-ItemCount $users['IncludeGroups']) + (Get-ItemCount $users['IncludeRoles']) -gt 0)
-        if (-not $hasUserTarget) { ConvertTo-Finding $d Error UserTarget 'Users needs IncludeUsers, IncludeGroups, or IncludeRoles.' }
+            (Get-ItemCount $users['IncludeUsers']) + (Get-ItemCount $users['IncludeGroups']) + (Get-ItemCount $users['IncludeRoles']) + (Get-ItemCount $users['IncludeGuestsOrExternalUsers']) -gt 0)
+        if (-not $hasUserTarget) { ConvertTo-Finding $d Error UserTarget 'Users needs IncludeUsers, IncludeGroups, IncludeRoles, or IncludeGuestsOrExternalUsers.' }
         if ($hasUserTarget -and @($users['IncludeUsers']) -ccontains 'All' -and ((Get-ItemCount $users['IncludeGroups']) + (Get-ItemCount $users['IncludeRoles'])) -gt 0) {
             ConvertTo-Finding $d Warning RedundantInclude "IncludeUsers 'All' already covers IncludeGroups/IncludeRoles."
         }
@@ -157,9 +157,14 @@ function Test-NSPConditionalAccessDefinition {
         }
         if ($session -is [System.Collections.IDictionary] -and $session.Contains('SignInFrequency')) {
             $frequency = $session['SignInFrequency']
-            if (-not ($frequency -is [System.Collections.IDictionary] -and $frequency['Value'] -is [int] -and $frequency['Value'] -ge 1 -and $frequency['Type'] -cin $schema.SignInFrequencyTypes)) {
-                ConvertTo-Finding $d Error SignInFrequency "Session.SignInFrequency needs Value (whole number, at least 1) and Type (hours or days)."
+            $everyTime = $frequency -is [System.Collections.IDictionary] -and $frequency['EveryTime'] -eq $true -and $frequency.Count -eq 1
+            $timed = $frequency -is [System.Collections.IDictionary] -and $frequency['Value'] -is [int] -and $frequency['Value'] -ge 1 -and $frequency['Type'] -cin $schema.SignInFrequencyTypes -and -not $frequency.Contains('EveryTime')
+            if (-not ($everyTime -or $timed)) {
+                ConvertTo-Finding $d Error SignInFrequency "Session.SignInFrequency needs Value (whole number, at least 1) and Type (hours or days), or only EveryTime = `$true."
             }
+        }
+        if ($session -is [System.Collections.IDictionary] -and $session.Contains('PersistentBrowser') -and $session['PersistentBrowser'] -cnotin $schema.PersistentBrowserModes) {
+            ConvertTo-Finding $d Error PersistentBrowser "Session.PersistentBrowser must be one of: $($schema.PersistentBrowserModes -join ', ')."
         }
 
         if ($d['RequireBreakGlassExclusion'] -ne $false) {

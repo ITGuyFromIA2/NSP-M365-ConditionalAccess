@@ -56,7 +56,7 @@ function Get-NSPConditionalAccessDefinitionSummary {
                 }
             }
             'Location' { "location $name" }
-            'Strength' { if ($name -eq 'TapOnly') { 'a Temporary Access Pass (one-time or multi-use)' } else { "authentication strength $name" } }
+            'Strength' { switch ($name) { 'TapOnly' { 'a Temporary Access Pass (one-time or multi-use)' } 'PhishingResistant' { 'phishing-resistant MFA (security key, Windows Hello, passkey)' } 'PasswordlessMfa' { 'passwordless MFA' } 'Mfa' { 'MFA' } default { "authentication strength $name" } } }
             default { $Value }
         }
     }

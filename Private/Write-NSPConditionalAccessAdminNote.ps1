@@ -14,13 +14,16 @@ function Write-NSPConditionalAccessAdminNote {
 
     $admins = @(if ($Coverage.Cloud) { @($Coverage.Cloud.Admins) | Where-Object { $_ } })
     if (-not $admins.Count) { return }
+    # The admin MFA policy the tenant's AdminMfa option selects.
+    $policyId = @(Get-NSPConditionalAccessDefinition | Where-Object { $_['Id'] -like 'NSP-ADMIN-MFA-*' -and (Test-NSPConditionalAccessDefinitionSelected -Definition $_ -TenantProfile $Session.State.Profile) } | ForEach-Object { $_['Id'] })[0]
+    if (-not $policyId) { $policyId = 'NSP-ADMIN-MFA-01' }
     $status = try {
-        $row = @((Get-NSPConditionalAccessDashboardInsight -State $Session.State -Cache $Session.Cache -ConfigRoot $Session.ConfigRoot).Policies | Where-Object Id -eq 'NSP-ADMIN-MFA-01')[0]
+        $row = @((Get-NSPConditionalAccessDashboardInsight -State $Session.State -Cache $Session.Cache -ConfigRoot $Session.ConfigRoot).Policies | Where-Object Id -eq $policyId)[0]
         if ($row) { $row.Status }
     } catch { $null }
-    Write-NSPConsoleLine "  $($admins.Count) cloud-only admin(s) left out: their admin role is covered by NSP-ADMIN-MFA-01 (MFA at every sign-in), not a group." -Role Muted
+    Write-NSPConsoleLine "  $($admins.Count) cloud-only admin(s) left out: their admin role is covered by $policyId (MFA at every sign-in), not a group." -Role Muted
     foreach ($admin in $admins) { Write-NSPConsoleLine "      $($admin.UserPrincipalName)  ($(@($admin.Roles) -join ', '))" -Role Muted }
     if ($status -and $status -ne 'On') {
-        Write-NSPConsoleLine "  ! NSP-ADMIN-MFA-01 is $($status.ToLowerInvariant()), so it does not protect them yet. Deploy and turn it on ('Deploy policies from the templates', then 'Turn policies on')." -Role Warning
+        Write-NSPConsoleLine "  ! $policyId is $($status.ToLowerInvariant()), so it does not protect them yet. Deploy and turn it on ('Deploy policies from the templates', then 'Turn policies on')." -Role Warning
     }
 }

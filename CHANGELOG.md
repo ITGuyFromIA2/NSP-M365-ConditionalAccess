@@ -131,6 +131,32 @@
   The resolver merges them into the policy, so plans, review, runs, and undo treat them like any
   change. Dashboard task "Change who a policy applies to". Kept through a profile rebuild and
   sanitized in fixtures.
+- Templates from the common baselines (capolicies.com, AlexFilipin, aollivierre, UniFy, j0eyv):
+  - **Every tenant.** `NSP-BASE-LEGACY-01` (block legacy authentication), `NSP-BASE-FLOW-01`
+    (block device code flow and authentication transfer), `NSP-BASE-DEVREG-01` (MFA to register or
+    join a device), `NSP-BASE-PORTAL-01` (admin portals for admin roles only; GDAP partners not
+    affected), `NSP-ADMIN-SESSION-01` (admins sign in every 12 hours, no persistent browser),
+    `NSP-GUEST-MFA-01` (MFA for guests and external users), `NSP-INTUNE-MFA-03` (fresh MFA to
+    enroll any device).
+  - **Options.** `AdminMfa=PhishingResistant` (`NSP-ADMIN-MFA-02`, built-in phishing-resistant
+    strength, replacing MFA-01), `ServiceAccountLocations=TrustedOnly` (`NSP-SVC-LOC-01`), and
+    `RiskPolicies=On` (`NSP-RISK-SIGNIN-01`, `NSP-RISK-USER-01`; Entra ID P2, checked by the new
+    `RiskPoliciesUnlicensed` preflight from the inventory's licenses). Dashboard: All tools >
+    Tenant profile > Tenant options.
+  - **NSP-BASE-REG-01 v2 blocks** registration outside trusted locations instead of requiring
+    MFA: an adversary-in-the-middle session has already passed MFA. Recorded as a parity
+    divergence.
+  - **Definition format.** `UserRiskLevels`, `AuthenticationFlows`, guest and external user
+    types, `Session.PersistentBrowser`, sign-in frequency "every time", and Microsoft's built-in
+    authentication strengths; the canonical comparison understands all of them. Nine more admin
+    roles in the role table.
+  - **Plan safeguards.** A block policy that exempts trusted locations is held while the tenant has
+    none; a policy for the service accounts is held while the profile has none; an On policy that
+    an update makes a block is called out.
+  - **Fix: the run's write body dropped condition fields it did not list.** Guest types, user risk
+    levels, and authentication flows would have been left out of what reached Graph, making those
+    policies broader than planned (FLOW-01 would have blocked every sign-in). Found by the new
+    create-and-replan round trip.
 - Requires NSP.Console 0.1.1 (menus with lettered keys and help, header, rules, colored segments,
   screen clearing, folded from the IPSec Master Orchestrator). The loader passes over an older
   installed copy for the sibling checkout.

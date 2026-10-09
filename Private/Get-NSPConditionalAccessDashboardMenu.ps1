@@ -103,13 +103,36 @@ function Get-NSPConditionalAccessDashboardMenu {
                         param($s)
                         Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                         $mode = Read-NSPMenu -Prompt 'Registration' -CancelLabel 'Back' -Choices @(
-                            [pscustomobject]@{ Label = 'TrustedLocations'; Value = 'TrustedLocations'; Help = 'MFA to register outside trusted locations (NSP-BASE-REG-01).' }
+                            [pscustomobject]@{ Label = 'TrustedLocations'; Value = 'TrustedLocations'; Help = 'Registration blocked outside trusted locations (NSP-BASE-REG-01).' }
                             [pscustomobject]@{ Label = 'TapOutsideTrusted'; Value = 'TapOutsideTrusted'; Help = 'A Temporary Access Pass to register outside trusted locations (NSP-BASE-REG-02).' }
                             [pscustomobject]@{ Label = 'TapEverywhere'; Value = 'TapEverywhere'; Help = 'A Temporary Access Pass to register anywhere; no static office IP (NSP-BASE-REG-03).' }
                         )
                         if (-not $mode) { return }
                         Set-NSPConditionalAccessTenantOption -TenantProfile $s.State.ProfilePath -Registration $mode -Confirm:$false | Out-Null
                         Write-NSPConsoleLine "  Registration = $mode. Next: Deploy policies plans the matching policy." -Role Success
+                    }
+                }
+                @{ Id = 'TenantOptions'; Label = 'Tenant options: admin MFA, service accounts, risk policies'; Help = 'Choose between policy variants for this tenant. Deploy policies then plans what the choice selects.'; Action = {
+                        param($s)
+                        Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
+                        $table = Get-NSPConditionalAccessOption
+                        $options = Get-NSPConditionalAccessMapValue (Get-Content -LiteralPath $s.State.ProfilePath -Raw | ConvertFrom-Json) 'Options'
+                        $names = @($table.Keys | Where-Object { $_ -ne 'Registration' } | Sort-Object)
+                        $name = Read-NSPMenu -Prompt 'Which option?' -CancelLabel 'Back' -Choices @($names | ForEach-Object {
+                                $chosen = Get-NSPConditionalAccessMapValue $options $_
+                                if (-not $chosen) { $chosen = "$($table[$_].Default) (default)" }
+                                [pscustomobject]@{ Label = "$_ = $chosen"; Value = $_; Help = $table[$_].Help }
+                            })
+                        if (-not $name) { return }
+                        $value = Read-NSPMenu -Prompt $name -CancelLabel 'Back' -Choices @($table[$name].Values | ForEach-Object {
+                                $default = if ($_ -eq $table[$name].Default) { ' (default)' } else { '' }
+                                [pscustomobject]@{ Label = "$_$default"; Value = $_; Help = $table[$name].ValueHelp[$_] }
+                            })
+                        if (-not $value) { return }
+                        $setting = @{ TenantProfile = $s.State.ProfilePath; Confirm = $false }
+                        $setting[$name] = $value
+                        Set-NSPConditionalAccessTenantOption @setting | Out-Null
+                        Write-NSPConsoleLine "  $name = $value. Next: Deploy policies plans what it selects. A policy it no longer selects shows as Replaced; turn it off once its replacement is On." -Role Success
                     }
                 }
             )

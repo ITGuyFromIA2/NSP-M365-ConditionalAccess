@@ -61,11 +61,19 @@ function Resolve-NSPConditionalAccessPolicy {
             }
             if ($resolved.Count -eq 0) { continue }
 
+            # Assigned in each branch: an if-expression would unroll a one-item list.
+            if ($spec.Shape -eq 'Csv') { $value = $resolved.ToArray() -join ',' }
+            elseif ($spec.Shape -eq 'GuestTypes') {
+                $value = [ordered]@{
+                    guestOrExternalUserTypes = $resolved.ToArray() -join ','
+                    externalTenants = [ordered]@{ '@odata.type' = '#microsoft.graph.conditionalAccessAllExternalTenants'; membershipKind = 'all' }
+                }
+            } else { $value = $resolved.ToArray() }
             if ($spec.Target.Count -eq 1) {
-                $conditions[$spec.Target[0]] = $resolved.ToArray()
+                $conditions[$spec.Target[0]] = $value
             } else {
                 if (-not $conditions.Contains($spec.Target[0])) { $conditions[$spec.Target[0]] = [ordered]@{} }
-                $conditions[$spec.Target[0]][$spec.Target[1]] = $resolved.ToArray()
+                $conditions[$spec.Target[0]][$spec.Target[1]] = $value
             }
         }
 
@@ -103,16 +111,24 @@ function Resolve-NSPConditionalAccessPolicy {
                 $body['grantControls']['authenticationStrength'] = [ordered]@{ id = [string]$strengthId }
             }
         }
-        $frequency = if ($Definition['Session']) { $Definition['Session']['SignInFrequency'] } else { $null }
-        if ($frequency) {
-            $body['sessionControls'] = [ordered]@{
-                signInFrequency = [ordered]@{
-                    value = [int]$frequency['Value']
-                    type = $frequency['Type']
-                    isEnabled = $true
-                }
+        $session = $Definition['Session']
+        $frequency = if ($session) { $session['SignInFrequency'] } else { $null }
+        $persistent = if ($session) { $session['PersistentBrowser'] } else { $null }
+        if ($frequency -or $persistent) { $body['sessionControls'] = [ordered]@{} }
+        if ($frequency -and $frequency['EveryTime']) {
+            $body['sessionControls']['signInFrequency'] = [ordered]@{
+                frequencyInterval = 'everyTime'
+                authenticationType = 'primaryAndSecondaryAuthentication'
+                isEnabled = $true
+            }
+        } elseif ($frequency) {
+            $body['sessionControls']['signInFrequency'] = [ordered]@{
+                value = [int]$frequency['Value']
+                type = $frequency['Type']
+                isEnabled = $true
             }
         }
+        if ($persistent) { $body['sessionControls']['persistentBrowser'] = [ordered]@{ mode = $persistent; isEnabled = $true } }
         $body
     }
 }

@@ -135,6 +135,29 @@ What the actions mean:
 A failed run stops at the failing stage. Fix the cause and run `Invoke-...DeploymentRun -Run
 $run.Path -Execute` again: it resumes there and never duplicates a create.
 
+### The templates, and what to watch before turning each on
+
+Every client gets the first group; options add the rest. Each starts in report-only, so its sign-in
+results show who it would affect before anyone is blocked.
+
+| Policy | What it does | Watch for |
+|---|---|---|
+| `NSP-BASE-GEO-01`, `-MFA-01`, `-BLOCK-01` | Home country only; MFA away from the office; office-only staff. | `BLOCK-01` is held while the tenant has no trusted location (it would block everywhere). |
+| `NSP-BASE-REG-01` (v2) | Registering MFA methods is **blocked** outside trusted locations (ExternalRegistration exempt). Was MFA: an adversary-in-the-middle session has already passed MFA. | An On v1 policy becomes a block as soon as the update runs; the plan says so. Held without a trusted location. |
+| `NSP-BASE-LEGACY-01` | Blocks legacy authentication (ActiveSync, POP, IMAP, SMTP AUTH). | Scanners or apps sending mail with basic auth: service accounts, or exclude them on the policy. |
+| `NSP-BASE-FLOW-01` | Blocks device code sign-in and authentication transfer. | Teams Rooms, shared devices, some command-line tools: exclude them on the policy. |
+| `NSP-BASE-DEVREG-01` | MFA to register or join a device. | Set Entra ID > Devices > Device settings > "Require MFA to register or join devices" to **No**, or the policy is not enforced properly. The tool does not read that setting. |
+| `NSP-BASE-PORTAL-01` | Admin portals for admins only (25 roles exempt; GDAP partners not affected). | Anyone using the Azure portal with only an Azure role, or an unlisted admin role. |
+| `NSP-ADMIN-MFA-01` / `-02` | MFA for admin roles; `-02` (AdminMfa = PhishingResistant) needs a security key, Windows Hello, or a passkey. | Switch only when every admin has such a method. |
+| `NSP-ADMIN-SESSION-01` | Admins sign in again every 12 hours; no persistent browser. | — |
+| `NSP-GUEST-MFA-01` | MFA for guests and external users (not GDAP partners). | Guests whose home-tenant MFA is not trusted are prompted here. |
+| `NSP-INTUNE-MFA-03` | A fresh MFA sign-in to enroll any device in Intune. | — |
+| `NSP-SVC-LOC-01` (ServiceAccountLocations = TrustedOnly) | Service accounts only from trusted locations. | Held until the profile has service accounts and the tenant a trusted location. |
+| `NSP-RISK-SIGNIN-01`, `-USER-01` (RiskPolicies = On) | MFA on a risky sign-in; MFA and a password change for a high-risk user. | Needs Entra ID P2 (the preflight errors without it) and self-service password reset. |
+
+Options: dashboard All tools > Tenant profile > Tenant options, or
+`Set-NSPConditionalAccessTenantOption -TenantProfile $profilePath -AdminMfa PhishingResistant -ServiceAccountLocations TrustedOnly -RiskPolicies On`.
+
 ## Hybrid groups: create, sync, bind
 
 In a hybrid tenant, a missing slot (say MFACatchAll) plans three things:
@@ -263,7 +286,7 @@ How registering MFA methods is protected is a per-tenant choice:
 
 | `-Registration` | Policy | Effect |
 |---|---|---|
-| `TrustedLocations` (default) | `NSP-BASE-REG-01` | MFA to register outside trusted locations, unless in ExternalRegistration. |
+| `TrustedLocations` (default) | `NSP-BASE-REG-01` | Registration blocked outside trusted locations, unless in ExternalRegistration (the supervised exception, for example a remote user replacing a phone). An MFA grant was not enough: an adversary-in-the-middle session has already passed MFA. |
 | `TapOutsideTrusted` | `NSP-BASE-REG-02` | A Temporary Access Pass to register outside trusted locations. |
 | `TapEverywhere` | `NSP-BASE-REG-03` | A Temporary Access Pass to register anywhere (no static office IP). Users adding a new phone need one too. |
 

@@ -73,7 +73,30 @@ Describe 'Canonical policy form' {
         $off = $script:live.Clone(); $off.sessionControls = @{ signInFrequency = @{ value = 30; type = 'days'; isEnabled = $false } }
         (Get-Canonical $off).Contains('session.signInFrequency') | Should -BeFalse
         $everyTime = $script:live.Clone(); $everyTime.sessionControls = @{ signInFrequency = @{ isEnabled = $true; frequencyInterval = 'everyTime'; authenticationType = 'primaryAndSecondaryAuthentication' } }
-        (Get-Canonical $everyTime).Contains('unsupported.sessionControls.signInFrequency.frequencyInterval') | Should -BeTrue
+        (Get-Canonical $everyTime)['session.signInFrequency'] | Should -Be 'everyTime'
+        (Get-Canonical $everyTime).Keys | Should -Not -Contain 'unsupported.sessionControls.signInFrequency.frequencyInterval'
+        $other = $script:live.Clone(); $other.sessionControls = @{ signInFrequency = @{ isEnabled = $true; value = 1; type = 'hours'; frequencyInterval = 'somethingNew' } }
+        (Get-Canonical $other).Contains('unsupported.sessionControls.signInFrequency.frequencyInterval') | Should -BeTrue
+    }
+
+    It 'compares flag strings, guest types, user risk, and persistent browser as values, not as unsupported JSON' {
+        $policy = $script:live.Clone(); $policy.conditions = $script:live.conditions.Clone()
+        $policy.conditions.authenticationFlows = @{ transferMethods = 'authenticationTransfer,deviceCodeFlow' }
+        $policy.conditions.userRiskLevels = @('high')
+        $policy.conditions.users = @{
+            includeUsers = @()
+            includeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationGuest,internalGuest'; externalTenants = @{ '@odata.type' = '#microsoft.graph.conditionalAccessAllExternalTenants'; membershipKind = 'all' } }
+            excludeGuestsOrExternalUsers = $null
+        }
+        $policy.sessionControls = @{ persistentBrowser = @{ mode = 'never'; isEnabled = $true } }
+        $canonical = Get-Canonical $policy
+        $canonical['authenticationFlows.transferMethods'] | Should -Be @('authenticationTransfer', 'deviceCodeFlow')
+        $canonical['userRiskLevels'] | Should -Be @('high')
+        $canonical['users.includeGuestsOrExternalUsers'] | Should -Be @('b2bCollaborationGuest', 'internalGuest')
+        $canonical['session.persistentBrowser'] | Should -Be 'never'
+        @($canonical.Keys | Where-Object { $_ -like 'unsupported.*' }) | Should -BeNullOrEmpty
+        $policy.conditions.users.includeGuestsOrExternalUsers.externalTenants = @{ '@odata.type' = '#microsoft.graph.conditionalAccessEnumeratedExternalTenants'; membershipKind = 'enumerated'; members = @('t-1') }
+        (Get-Canonical $policy).Contains('unsupported.conditions.users.includeGuestsOrExternalUsers.externalTenants') | Should -BeTrue
     }
 
     It 'reports differing fields and a similarity score' {

@@ -14,8 +14,8 @@ function Get-NSPConditionalAccessInventory {
             reference it, sorted by how many policies exclude it (NotFound if since deleted);
           - group and active role memberships (transitive) of breakglass candidates and referenced
             users, so the preflight can evaluate group- and role-scoped policies;
-          - custom authentication strengths, the Temporary Access Pass method settings, and
-            whether Security Defaults is on;
+          - custom authentication strengths, the Temporary Access Pass method settings,
+            whether Security Defaults is on, and the licensed service plans;
           - directory sync accounts (members of either directory-sync role);
           - holders of the admin roles NSP-ADMIN-MFA-01 targets (active, tenant-wide; directly or
             through a role-assignable group), with their memberships;
@@ -104,6 +104,19 @@ function Get-NSPConditionalAccessInventory {
     $securityDefaults = try {
         $defaults = Invoke-NSPGraphRequest -Uri 'policies/identitySecurityDefaultsEnforcementPolicy'
         [ordered]@{ Available = $true; IsEnabled = [bool]$defaults['isEnabled'] }
+    } catch {
+        [ordered]@{ Available = $false; Reason = "$_" }
+    }
+    # Licenses: the service plans the tenant has, so the preflight can check what a policy needs
+    # (Entra ID P2 for the risk policies). Organization.Read.All covers it.
+    $licenses = try {
+        $skus = @(Invoke-NSPGraphCollection -Uri 'subscribedSkus?$select=skuPartNumber,capabilityStatus,servicePlans')
+        $active = @($skus | Where-Object { $_['capabilityStatus'] -in 'Enabled', 'Warning' })
+        [ordered]@{
+            Available = $true
+            Skus = @($active | ForEach-Object { [string]$_['skuPartNumber'] } | Sort-Object -Unique)
+            ServicePlans = @($active | ForEach-Object { @($_['servicePlans']) } | Where-Object { $_['provisioningStatus'] -ne 'Disabled' } | ForEach-Object { [string]$_['servicePlanName'] } | Sort-Object -Unique)
+        }
     } catch {
         [ordered]@{ Available = $false; Reason = "$_" }
     }
@@ -244,6 +257,7 @@ function Get-NSPConditionalAccessInventory {
         AuthenticationStrengths = $strengths
         TemporaryAccessPass = $tapMethod
         SecurityDefaults = $securityDefaults
+        Licenses = $licenses
         RoleTemplates = $roleTemplates
         RoleTableCheck = @($roleTableCheck)
         Directory = [ordered]@{ Applications = $applications }

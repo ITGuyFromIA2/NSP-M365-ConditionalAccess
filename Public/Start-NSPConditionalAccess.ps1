@@ -128,6 +128,7 @@ function Start-NSPConditionalAccess {
         $connect = [pscustomobject]@{ Label = 'Sign in to this tenant as the tool''s app'; Value = 'Connect'; Help = 'Your usual sign-in; the tool''s permissions only.' }
         $register = [pscustomobject]@{ Label = $(if ($session.State.Registered) { 'Repair the tool''s app registration (plan first)' } else { 'Register the tool''s app in this tenant (first time)' }); Value = 'Register'; Help = 'Signs in as an administrator to create or fix the app, then signs in through it.' }
         $choices = if ($session.State.Registered) { @($connect, $register) } else { @($register, $connect) }
+        $choices += [pscustomobject]@{ Label = 'Fix repeated sign-in prompts (sign in again in the browser)'; Value = 'Reconnect'; Help = 'For prompts that keep coming back, or "insufficient_claims" / continuous access evaluation errors. Turns off the Windows sign-in broker for Microsoft Graph PowerShell (your Windows account only, every Graph tool), signs out, and signs in again.' }
         $choices += [pscustomobject]@{ Label = 'Sign out'; Value = 'Disconnect' }
         $action = Read-NSPMenu -Prompt 'Connection' -CancelLabel 'Back' -Choices $choices
         switch ($action) {
@@ -136,6 +137,23 @@ function Start-NSPConditionalAccess {
                 Connect-Tenant -TenantId $session.TenantId
             }
             'Register' { Register-Tenant | Out-Null }
+            'Reconnect' {
+                if (-not $session.TenantId) { throw 'No tenant yet. Press N to set one up.' }
+                # The Windows broker (WAM) can't renew a token silently for a client admin account
+                # that isn't the Windows sign-in, so Graph prompts on every request. The browser can.
+                $option = Get-Command Set-MgGraphOption -ErrorAction SilentlyContinue
+                if ($option -and $option.Parameters.ContainsKey('DisableLoginByWAM')) {
+                    Set-MgGraphOption -DisableLoginByWAM $true
+                    Write-NSPConsoleLine '  Microsoft Graph PowerShell now signs in through the browser.' -Role Muted
+                } elseif ($option -and $option.Parameters.ContainsKey('EnableLoginByWAM')) {
+                    Set-MgGraphOption -EnableLoginByWAM $false
+                    Write-NSPConsoleLine '  Microsoft Graph PowerShell now signs in through the browser.' -Role Muted
+                }
+                if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null }
+                Write-NSPConsoleLine '  Signed out. Sign in again with the account you use for this tenant.' -Role Muted
+                Connect-Tenant -TenantId $session.TenantId
+                Write-NSPConsoleLine '  If a run stopped on this, resume it: "Undo or resume a run".' -Role Muted
+            }
             'Disconnect' { if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) { Disconnect-MgGraph | Out-Null }; Write-NSPConsoleLine '  Signed out.' -Role Muted }
         }
         [bool]$action

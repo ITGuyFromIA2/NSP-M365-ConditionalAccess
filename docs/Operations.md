@@ -540,6 +540,8 @@ again that no policy uses the location before deleting it.
 | `Run stopped: ... changed since the plan` | Someone edited the policy after you planned. Nothing was written. Re-inventory, re-plan, and review the new differences. |
 | `The Graph session lacks ...` or `is signed in as app ...` | Run `Connect-NSPConditionalAccessGraph -Tenant ...`. If a scope is missing, re-run `Register-NSPConditionalAccessAppRegistration -Execute` first. |
 | An extra sign-in prompt right after connecting | The Graph SDK's first token request. Harmless. Note it in PLAN.md if it repeats. |
+| Sign-in prompts that keep coming back in a client tenant | The Windows sign-in broker (WAM) can't renew a token silently for a client admin account that isn't your Windows account. Press C, then "Fix repeated sign-in prompts". That runs `Set-MgGraphOption -DisableLoginByWAM $true` (for your Windows account, every Graph tool), signs out, and signs in again through the browser. |
+| `401 insufficient_claims`, "Continuous access evaluation ... LocationConditionEvaluationSatisfied" | The tenant's location policies want a fresh sign-in for the address Graph sees. Press C, then "Fix repeated sign-in prompts", then resume the stopped run from "Undo or resume a run". If it keeps happening, check for a VPN or a different outbound address. |
 | Error 1007 "does not match the schema" | A malformed request body. Fixed on 2026-09-25; re-import the module (`Import-Module ... -Force`) in any session opened before that. |
 | `CoverageHeld` | Read the plan's `Held` reasons: an unreadable group, a missing `_azure` companion, or too many adds. |
 | Impact `Available: False` | No Entra ID P1, or the account lacks a reports-reading role. Promotion still works; it warns. |

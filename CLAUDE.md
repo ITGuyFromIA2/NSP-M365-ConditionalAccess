@@ -22,7 +22,9 @@ runbook. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model
 - **Nothing writes to a tenant outside an approved plan.** Planning and resolution are offline and
   pure. An unresolved reference throws; it is never dropped. Every write stage re-reads the tenant
   first and refuses a change the plan did not see.
-- New policies are created in report-only. Enforcement is a separate `PromoteState` plan.
+- New policies are created in report-only. Enforcement is a separate `PromoteState` plan. The one
+  exception: travel policies are created On while NSP-BASE-GEO-01 is On (they block their members
+  less than it does), with the GEO-01 exclusion ordered after them (PLAN "TravelMFA").
 - Adding a user to MFACatchAll restricts their access. The only unattended write path is the
   scheduled coverage job, which is opt-in, rail-guarded, and limited to coverage items by the
   session check. Don't add another.

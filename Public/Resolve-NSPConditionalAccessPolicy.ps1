@@ -12,7 +12,9 @@ function Resolve-NSPConditionalAccessPolicy {
         The state comes from the definition's DefaultState unless -State overrides it
         (reportOnly maps to enabledForReportingButNotEnforced).
 
-        -TenantProfile binds breakglass, groups, the home country, and named locations.
+        -TenantProfile binds breakglass, groups, the home country, and named locations. Its
+        PolicyTargets section adds users and groups to this policy's includes and excludes, on
+        top of the definition's own (Add-NSPConditionalAccessPolicyTarget).
         -Directory supplies lookups that are not tenant configuration, currently
         Applications (display name to appId).
     .EXAMPLE
@@ -65,6 +67,22 @@ function Resolve-NSPConditionalAccessPolicy {
                 if (-not $conditions.Contains($spec.Target[0])) { $conditions[$spec.Target[0]] = [ordered]@{} }
                 $conditions[$spec.Target[0]][$spec.Target[1]] = $resolved.ToArray()
             }
+        }
+
+        # Users and groups the operator added to this policy (Add-NSPConditionalAccessPolicyTarget).
+        $added = Get-NSPConditionalAccessMapValue (Get-NSPConditionalAccessMapValue $TenantProfile 'PolicyTargets') ([string]$Definition['Id'])
+        foreach ($field in 'IncludeUsers', 'IncludeGroups', 'ExcludeUsers', 'ExcludeGroups') {
+            $ids = @(Get-NSPConditionalAccessMapValue $added $field | ForEach-Object { Get-NSPConditionalAccessMapValue $_ 'Id' } | Where-Object { $_ })
+            if (-not $ids.Count) { continue }
+            if (-not $conditions.Contains('users')) { $conditions['users'] = [ordered]@{} }
+            $users = $conditions['users']
+            if ($field -like 'Include*' -and @($users['includeUsers']) -contains 'All') {
+                throw "$($Definition['Id']): the tenant profile adds $field, but the policy already includes every user. Remove the addition."
+            }
+            $key = $field.Substring(0, 1).ToLowerInvariant() + $field.Substring(1)
+            $merged = [System.Collections.Generic.List[string]]::new()
+            foreach ($value in @(@($users[$key]) + $ids | Where-Object { $_ })) { if (-not $merged.Contains([string]$value)) { $merged.Add([string]$value) } }
+            $users[$key] = $merged.ToArray()
         }
 
         $stateName = if ($State) { $State } else { $Definition['DefaultState'] }

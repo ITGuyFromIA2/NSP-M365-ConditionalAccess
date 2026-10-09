@@ -7,14 +7,17 @@ function Add-NSPConditionalAccessTravel {
         group (on-premises in a hybrid tenant, with a cloud-only _azure companion), any missing
         country named locations, the travel policy in report-only, and NSP-TRAVEL-SESSION-01.
 
-        Country (-Country FR): group Group-Travel-FR, policy NSP-TRAVEL-FR-01. One entry per country.
+        Country (-Country FR): group Group-Travel-France, policy NSP-TRAVEL-FR-01 'Travel: allow
+        France'. Group and policy names use the country's name; the code stays the entry's key.
+        One entry per country.
         Trip (-TripName, -Country, -EndDate): group Group-Travel-Trip-NN, policy NSP-TRAVEL-TRIP-NN,
         allowing every listed country (layovers included). Trip numbers are never reused. After
         the end date, the plan retires the trip.
 
-        A travel group is excluded from NSP-BASE-GEO-01 only after its travel policy is promoted
-        to On (New-NSPConditionalAccessPromotionPlan), then re-planned. Keep each traveler in one
-        travel group at a time: travel policies are separate blocks and stack.
+        A travel group is excluded from NSP-BASE-GEO-01 only while its travel policy is On. When
+        NSP-BASE-GEO-01 is On, the travel policies are created On and the exclusion follows in the
+        same run, so the traveler can sign in abroad as soon as it finishes. Keep each traveler in
+        one travel group at a time: travel policies are separate blocks and stack.
     .EXAMPLE
         Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'CA'
     .EXAMPLE
@@ -55,8 +58,8 @@ function Add-NSPConditionalAccessTravel {
                 if ($iso -eq $homeCountry) { throw "$iso is the home country; it needs no travel entry." }
                 if ($content.Travel.Entries.PSObject.Properties[$iso]) { throw "A travel entry for $iso already exists." }
                 [pscustomobject]@{ Key = $iso; Entry = [pscustomobject][ordered]@{
-                        Kind = 'Country'; Name = $iso; Countries = @($iso)
-                        Ids = @(); Labels = @(); Missing = $true; DefaultName = "Group-Travel-$iso"; CreatedAtUtc = $now
+                        Kind = 'Country'; Name = (Get-NSPConditionalAccessCountryName $iso); Countries = @($iso)
+                        Ids = @(); Labels = @(); Missing = $true; DefaultName = "Group-Travel-$(Get-NSPConditionalAccessCountryName $iso -ForObjectName)"; CreatedAtUtc = $now
                     } }
             }
         })

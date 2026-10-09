@@ -38,7 +38,9 @@ function New-NSPConditionalAccessDeploymentPlan {
 
         State is never changed by a plan. Create uses the definition's DefaultState (report-only
         for every shipped definition); updates and adoptions keep the live state. Enforcement
-        is a separate PromoteState plan.
+        is a separate PromoteState plan. One exception: while the owned NSP-BASE-GEO-01 is On,
+        travel policies are created On, and NSP-BASE-GEO-01 excludes their groups after them in
+        the same plan (a travel policy blocks its members less than the baseline does).
 
         Every tenant-changing item starts with Decision 'Pending'. Nothing runs until it is
         approved with Set-NSPConditionalAccessPlanDecision.
@@ -141,6 +143,10 @@ function New-NSPConditionalAccessDeploymentPlan {
             $live = $imports[$travel.PolicyId]
             if ($live -and $live.State -eq 'enabled') { $travel.Ids }
         })
+    # While the owned NSP-BASE-GEO-01 is On, new travel policies are created On (see Actions).
+    $geoRecord = $ownership['NSP-BASE-GEO-01']
+    $geoLive = if ($geoRecord) { $liveById[[string]$geoRecord.ObjectId] } else { $null }
+    $travelCreatedOn = [bool]($geoLive -and $geoLive.State -eq 'enabled')
     $resolveDirectory = @{
         Applications = $applications
         TravelGroups = @{ Active = $activeTravelIds; Enforced = $enforcedTravelIds }
@@ -438,7 +444,8 @@ function New-NSPConditionalAccessDeploymentPlan {
     foreach ($group in Get-List $Inventory 'Groups') { $groupNames[[string](Get-Value $group 'id')] = [string](Get-Value $group 'displayName') }
     $userNames = @{}
     foreach ($user in Get-List $Inventory 'ReferencedUsers') { if (Get-Value $user 'UserPrincipalName') { $userNames[[string](Get-Value $user 'Id')] = [string](Get-Value $user 'UserPrincipalName') } }
-    foreach ($entry in $resolved) {
+    function ConvertTo-PolicyItem {
+        param($entry)
         $live = $entry.Match
         $extra = @{ DefinitionId = $entry.Id; DisplayName = $entry.DisplayName; Confidence = $entry.Confidence; DesiredHash = $entry.Hash }
         if ($live) {
@@ -486,8 +493,42 @@ function New-NSPConditionalAccessDeploymentPlan {
             } else {
                 "No existing policy matches. Created in state $($schema.States[$entry.Definition['DefaultState']])."
             }
+            if ($travelCreatedOn -and $entry.Id -like 'NSP-TRAVEL-*') {
+                $body = [ordered]@{}
+                foreach ($key in $entry.Body.Keys) { $body[$key] = $entry.Body[$key] }
+                $body['state'] = 'enabled'
+                $extra.DesiredBody = $body
+                $extra.Reason = if ($entry.Id -eq 'NSP-TRAVEL-SESSION-01') {
+                    'Created On, with the travel policies: it reaches only travel group members.'
+                } else {
+                    'Created On, because NSP-BASE-GEO-01 is On: for the travel group it blocks less than the baseline already does, so it blocks no one new. The baseline then excludes the group, after this policy, in the same run.'
+                }
+            }
         }
-        $policyItems[$entry.Id] = ConvertTo-PlanItem $entry.Id 'Policy' $action $extra
+        ConvertTo-PlanItem $entry.Id 'Policy' $action $extra
+    }
+    foreach ($entry in $resolved) { $policyItems[$entry.Id] = ConvertTo-PolicyItem $entry }
+
+    # Travel policies this plan creates On: NSP-BASE-GEO-01 excludes their groups in the same run,
+    # after them (DependsOn), so the traveler can sign in abroad as soon as the run finishes.
+    $geoEntry = @($resolved | Where-Object { $_.Id -eq 'NSP-BASE-GEO-01' -and $_.Confidence -eq 'Owned' })
+    $createdOn = @($policyItems.Values | Where-Object {
+            $_.DefinitionId -like 'NSP-TRAVEL-*' -and $_.DefinitionId -ne 'NSP-TRAVEL-SESSION-01' -and $_.Action -eq 'Create' -and (Get-Value $_.DesiredBody 'state') -eq 'enabled'
+        })
+    if ($geoEntry.Count -and $createdOn.Count) {
+        $travelByPolicy = @{}
+        foreach ($travel in $travelEntries) { $travelByPolicy[$travel.PolicyId] = $travel }
+        $resolveDirectory.TravelGroups.Enforced = @(@($enforcedTravelIds) + @($createdOn | ForEach-Object { $travelByPolicy[$_.DefinitionId].Ids }) | Select-Object -Unique)
+        $geo = $geoEntry[0]
+        $geo.Body = Resolve-NSPConditionalAccessPolicy -Definition $geo.Definition -TenantProfile $TenantProfile -Directory $resolveDirectory
+        $geo.Canonical = ConvertTo-NSPConditionalAccessCanonicalPolicy -Policy $geo.Body
+        $geo.Hash = Get-NSPConditionalAccessPolicyHash -Canonical $geo.Canonical
+        $item = ConvertTo-PolicyItem $geo
+        if ($item.Action -ne 'NoChange') {
+            $item.DependsOn = @($createdOn | ForEach-Object { $_.ItemId })
+            $item.Reason += " It excludes the travel group(s) of $(@($createdOn | ForEach-Object { $_.DefinitionId }) -join ', '), which this run creates On first."
+        }
+        $policyItems['NSP-BASE-GEO-01'] = $item
     }
 
     # --- Travel retirement --------------------------------------------------------------------
@@ -554,6 +595,20 @@ function New-NSPConditionalAccessDeploymentPlan {
                     }))
         }
     }
+    # A run goes in plan order, so every item comes after what it depends on (NSP-BASE-GEO-01 can
+    # depend on a travel policy defined after it). Otherwise the order is kept.
+    $itemById = @{}
+    foreach ($item in $items) { $itemById[$item.ItemId] = $item }
+    $ordered = [System.Collections.Generic.List[object]]::new()
+    $placed = [System.Collections.Generic.HashSet[string]]::new()
+    function Add-InOrder {
+        param($Item)
+        if (-not $placed.Add($Item.ItemId)) { return }
+        foreach ($dependency in @($Item.DependsOn | Where-Object { $_ -and $itemById.ContainsKey($_) })) { Add-InOrder $itemById[$dependency] }
+        $ordered.Add($Item)
+    }
+    foreach ($item in $items) { Add-InOrder $item }
+    $items = $ordered
     $plan = [pscustomobject][ordered]@{
         SchemaVersion = 1
         PlanId = [guid]::NewGuid().ToString()

@@ -72,7 +72,7 @@ Describe 'Dashboard definition' {
         $tasks = @(InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardTask })
         $menu = InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardMenu }
         $items = @($tasks) + @($menu.Values | ForEach-Object { $_.Items } | ForEach-Object { [pscustomobject]$_ })
-        $tasks.Count | Should -Be 9
+        $tasks.Count | Should -Be 10
         @($items | ForEach-Object { $_.Id } | Select-Object -Unique).Count | Should -Be $items.Count
         foreach ($item in $items) {
             $item.Label | Should -Not -BeNullOrEmpty
@@ -258,6 +258,25 @@ Describe 'Trusted locations task' {
         $found.Source | Should -Be 'https://ifconfig.me/ip'
         Mock Invoke-RestMethod { 'not an address' } -ModuleName NSP.M365.ConditionalAccess
         InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessPublicAddress -TimeoutSeconds 1 } | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Change who a policy applies to' {
+    BeforeEach { Use-Output }
+
+    It 'leaves a group out of one policy, records it in the profile, and plans only that policy' {
+        $config = Initialize-ConfigRoot
+        $group = @($script:inventory.Groups | Where-Object { $_.displayName } | Sort-Object displayName)[0]
+        $script:typed = [System.Collections.Generic.Queue[string]]::new(); $group.displayName, '' | ForEach-Object { $script:typed.Enqueue($_) }
+        Mock Read-NSPConditionalAccessText { if ($script:typed.Count) { $script:typed.Dequeue() } else { '' } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Invoke-NSPConditionalAccessPlanReview { $script:reviewed = @($Focus); 0 } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('Targets', 'NSP-BASE-GEO-01', 'ExcludeGroups', [pscustomobject]@{ Id = $group.id; Label = $group.displayName }, 'Plan', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+
+        $added = @(Get-NSPConditionalAccessPolicyTarget -TenantProfile $config.ProfilePath -PolicyId 'NSP-BASE-GEO-01' | Where-Object Field -eq 'ExcludeGroups')
+        $added.Id | Should -Be $group.id
+        $script:reviewed | Should -Be @('NSP-BASE-GEO-01')
+        Get-Screen | Should -Match "left out\s+$([regex]::Escape($group.displayName))"
     }
 }
 

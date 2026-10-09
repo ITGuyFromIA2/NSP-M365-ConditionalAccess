@@ -135,7 +135,7 @@ Describe 'Invoke-NSPConditionalAccessDeploymentRun' {
         It 'writes the on-premises script for the operator' {
             $script = Get-ChildItem (Split-Path -Parent $script:s.Run.Path) -Recurse -Filter 'New-Group-MFACatchAll.ps1'
             $script | Should -Not -BeNullOrEmpty
-            Get-Content $script.FullName -Raw | Should -Match "New-ADGroup -Name 'Group-MFACatchAll'"
+            Get-Content $script.FullName -Raw | Should -Match ([regex]::Escape('$groupName = ''Group-MFACatchAll'''))
         }
 
         It 're-plans to NoChange for everything it applied, and unblocks what waited on the group' {

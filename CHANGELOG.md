@@ -109,6 +109,26 @@
   - **Inventory and preflight.** The inventory records admin role holders. The preflight warns
     when one has no enforced MFA-everywhere policy (`AdminMfaNotEnforced`), and notes synced
     admins (`SyncedAdmin`).
+- Travel, from the first Croatia entry (2026-10-09):
+  - **Names.** Groups and policies are named after the country: `Group-Travel-Croatia`,
+    `NSP-TRAVEL-HR-01 Travel: allow Croatia`. The code stays the key and the policy Id; earlier
+    entries keep their group names.
+  - **Starts On.** While NSP-BASE-GEO-01 is On, travel policies and NSP-TRAVEL-SESSION-01 are
+    created On, and GEO-01 excludes the travel group in the same run, after them. Plans are now
+    ordered so each item follows what it depends on.
+  - **Fix: the AD travel group never joined its policies.** The Travel task left out the
+    `bindtravelgroup:` item that binds the synced group. It now includes it, a new "Update
+    travel policies" choice runs it after a sync, and the guided deployment re-plans after a bind
+    so the policies pick the group up.
+- The generated on-premises group script (`New-<group>.ps1`) works from right-click > Run with
+  PowerShell: it relaunches elevated, lets you browse to the OU when none is given, confirms,
+  supports `-WhatIf`, offers a delta sync on the Entra Connect server, and waits before its window
+  closes.
+- Who a policy applies to: `Add-`, `Get-`, `Remove-NSPConditionalAccessPolicyTarget` add users and
+  groups to one policy's includes or excludes, or edit the service accounts, in the tenant profile.
+  The resolver merges them into the policy, so plans, review, runs, and undo treat them like any
+  change. Dashboard task "Change who a policy applies to". Kept through a profile rebuild and
+  sanitized in fixtures.
 - Requires NSP.Console 0.1.1 (menus with lettered keys and help, header, rules, colored segments,
   screen clearing, folded from the IPSec Master Orchestrator). The loader passes over an older
   installed copy for the sibling checkout.

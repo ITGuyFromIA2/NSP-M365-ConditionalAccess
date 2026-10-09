@@ -54,13 +54,16 @@ function Invoke-NSPConditionalAccessGuidedDeployment {
             return
         }
         $waiting = @($plan.Items | Where-Object { $wanted.Contains($_.ItemId) -and $_.Action -eq 'PendingPrerequisite' })
+        # A bound synced group changes the policies that use it, which only the next plan shows.
+        $bound = @((Get-Content -LiteralPath $plan.Path -Raw | ConvertFrom-Json).Items | Where-Object { $_.Decision -eq 'Approved' -and $_.Action -eq 'BindSyncedGroup' })
         $ran = Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -TenantProfile $state.ProfilePath -ConfigRoot $Session.ConfigRoot
         if (-not $ran) { return }
         $Session.InventoryWanted = $true
-        if (-not $waiting.Count -or $pass -eq $MaxPasses) { return }
+        if ((-not $waiting.Count -and -not $bound.Count) -or $pass -eq $MaxPasses) { return }
 
         Write-NSPConsoleLine ''
-        Write-NSPConsoleLine "  $($waiting.Count) item(s) were waiting for what just ran: $(@($waiting | ForEach-Object { $_.ItemId }) -join ', ')." -Role Heading
+        if ($waiting.Count) { Write-NSPConsoleLine "  $($waiting.Count) item(s) were waiting for what just ran: $(@($waiting | ForEach-Object { $_.ItemId }) -join ', ')." -Role Heading }
+        if ($bound.Count) { Write-NSPConsoleLine "  Bound $(@($bound | ForEach-Object { $_.DisplayName }) -join ', '). The policies that use it are updated in the next step." -Role Heading }
         if (-not (Read-NSPConfirm -Prompt 'Take a fresh inventory and plan them now?' -DefaultYes)) { return }
         if (-not (Invoke-NSPConditionalAccessDashboardInventory -Session $Session -Reason 'Re-reading the tenant for the next step')) { return }
     }

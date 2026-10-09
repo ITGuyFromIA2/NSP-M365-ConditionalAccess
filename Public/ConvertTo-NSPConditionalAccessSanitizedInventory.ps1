@@ -148,6 +148,20 @@ function ConvertTo-NSPConditionalAccessSanitizedInventory {
                     })
             }
         }
+        # Users and groups added to policies (Add-NSPConditionalAccessPolicyTarget).
+        if ($profileCopy.PSObject.Properties['PolicyTargets'] -and $profileCopy.PolicyTargets) {
+            foreach ($policy in $profileCopy.PolicyTargets.PSObject.Properties) {
+                foreach ($field in 'IncludeUsers', 'ExcludeUsers', 'IncludeGroups', 'ExcludeGroups') {
+                    foreach ($entry in Get-Items $policy.Value.$field) {
+                        $secrets.Add([string]$entry.Label)
+                        $entry.Label = if ($field -like '*Users') {
+                            if (-not $users.ContainsKey([string]$entry.Id)) { $users[[string]$entry.Id] = Get-Next 'user' }
+                            "$($users[[string]$entry.Id])@fixture"
+                        } elseif ($groupNames.ContainsKey([string]$entry.Label)) { $groupNames[[string]$entry.Label] } else { Get-Next 'group' }
+                    }
+                }
+            }
+        }
     }
 
     $domains = @(Get-Items $copy.Organization.verifiedDomains | ForEach-Object { [string]$_.name }) + @([string]$copy.TenantDomain) |

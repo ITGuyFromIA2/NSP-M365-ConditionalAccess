@@ -28,6 +28,7 @@ The dashboard (`.\Start-NSPConditionalAccess.ps1`) is the usual way in:
 | Deploy policies from the templates | [Deploy policies](#deploy-policies) |
 | Turn policies on | [Enforce](#enforce-report-only-to-on) |
 | Add travel | [Travel](#travel) |
+| Change who a policy applies to | [Who a policy applies to](#who-a-policy-applies-to) |
 | Update trusted locations | [Trusted locations](#trusted-locations) |
 | Protect MFA setup | [Security-info registration](#security-info-registration-tap) |
 | Find users without MFA coverage | [Coverage](#coverage-mfacatchall) |
@@ -57,6 +58,7 @@ $profilePath = '.\Config\Local\TenantProfiles\<tenant id>.json'
 - [Deploy policies](#deploy-policies)
 - [Hybrid groups: create, sync, bind](#hybrid-groups-create-sync-bind)
 - [Enforce (report-only to On)](#enforce-report-only-to-on)
+- [Who a policy applies to](#who-a-policy-applies-to)
 - [Trusted locations](#trusted-locations)
 - [Security-info registration (TAP)](#security-info-registration-tap)
 - [Travel](#travel)
@@ -122,7 +124,7 @@ What the actions mean:
 
 | Action | Meaning |
 |---|---|
-| `Create` | No matching policy exists. Created in **report-only**. |
+| `Create` | No matching policy exists. Created in **report-only** (travel policies: On while GEO-01 is On; see [Travel](#travel)). |
 | `AdoptOrReview` | An existing policy matches (exactly, by legacy name, or by similarity). Approving renames it to the standard, applies the definition, and keeps its state. Read `Differences`: anything it would remove is listed. |
 | `UpdateInPlace` / `Drifted` | An owned policy differs: the definition changed, or someone edited it. Approving reapplies the definition. |
 | `NoChange` | Nothing to do. |
@@ -137,8 +139,14 @@ $run.Path -Execute` again: it resumes there and never duplicates a create.
 
 In a hybrid tenant, a missing slot (say MFACatchAll) plans three things:
 
-1. `group-onprem:MFACatchAll`: writes `New-Group-MFACatchAll.ps1` for a DC. Run it with the
-   target OU, then a delta sync (`Start-ADSyncSyncCycle -PolicyType Delta`).
+1. `group-onprem:MFACatchAll`: writes `New-Group-MFACatchAll.ps1` for a DC. Copy it there and
+   right-click > Run with PowerShell. It needs nothing installed beyond the ActiveDirectory module:
+   - it relaunches itself elevated (UAC) when needed;
+   - it lets you browse to the OU one level at a time (a number opens a child OU, B backs up,
+     S uses this one), then confirms; `-OrganizationalUnit '<DN>'` skips the browser;
+   - `-WhatIf` shows what it would do, and an existing group is left alone;
+   - on the Entra Connect server it offers a delta sync; elsewhere run
+     `Start-ADSyncSyncCycle -PolicyType Delta` there, or wait for the next sync.
 2. `group:MFACatchAll`: creates `Group-MFACatchAll_azure` in the cloud, so policies can ship
    before sync. Cloud-only users go in here.
 3. The policies that use the slot, after re-planning.
@@ -182,6 +190,33 @@ Its review warns that Security Defaults also blocks legacy authentication and ma
 register for MFA. Approve the baseline MFA policies in the same run.
 
 Undo turns it back on, as the last item. The run refuses while any policy is still On.
+
+## Who a policy applies to
+
+Each policy targets who its template says. On top of that, the tenant profile can add users and
+groups to one policy, and service accounts to all of them. The dashboard task is "Change who a
+policy applies to"; it finds users by the start of their name (a Graph read) and groups from the
+inventory.
+
+```powershell
+# Leave a user out of the country block (an exclusion lets them through a block policy).
+Add-NSPConditionalAccessPolicyTarget -TenantProfile $profilePath -PolicyId 'NSP-BASE-GEO-01' -Field ExcludeUsers -Id $userId -Label 'jsmith@contoso.example'
+# Bring a group into the admin MFA policy (an include restricts them).
+Add-NSPConditionalAccessPolicyTarget -TenantProfile $profilePath -PolicyId 'NSP-ADMIN-MFA-01' -Field IncludeGroups -Id $groupId -Label 'Contractor admins'
+# A service account: left out of every policy that excludes {ServiceAccounts}.
+Add-NSPConditionalAccessPolicyTarget -TenantProfile $profilePath -ServiceAccount -Id $userId -Label 'scanner@contoso.example'
+Get-NSPConditionalAccessPolicyTarget -TenantProfile $profilePath | Format-Table
+Remove-NSPConditionalAccessPolicyTarget -TenantProfile $profilePath -PolicyId 'NSP-BASE-GEO-01' -Field ExcludeUsers -Id $userId
+```
+
+- **Offline.** These change only the tenant profile. The next plan shows the policy as
+  `UpdateInPlace`, reviewed and run like any other, and undo reverses the run. Undo leaves the
+  profile alone, so remove the addition too or the next plan offers it again.
+- **Limits.** Includes are refused on a policy that already applies to everyone (GEO-01, for
+  example). Breakglass is refused: every policy already excludes it. The template's own targets
+  (breakglass, the group slots) are not changed here.
+- **Removing an exclusion** from a block policy blocks them again; the plan names them.
+- **Kept** through a profile rebuild, and shown in the plan review and the policy map.
 
 ## Trusted locations
 
@@ -250,7 +285,7 @@ Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile $profilePat
 ## Travel
 
 ```powershell
-Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'CA'                        # standing
+Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'HR'                        # standing
 Add-NSPConditionalAccessTravel -TenantProfile $profilePath -TripName 'Sales Tokyo' -Country 'FR', 'JP' -EndDate '2026-10-30'
 Get-NSPConditionalAccessTravel -TenantProfile $profilePath | Format-Table
 ```
@@ -260,19 +295,33 @@ Country codes are ISO 3166-1 alpha-2 (two letters):
 Watch the ones that aren't obvious. GB is the United Kingdom (not UK), CH is Switzerland, and
 DE is Germany. The dashboard shows each code's country name to confirm before recording it.
 
+Groups and policies are named after the country: `-Country 'HR'` gives the group
+`Group-Travel-Croatia` and the policy `NSP-TRAVEL-HR-01 Travel: allow Croatia`. The code stays the
+entry's key and the policy Id. Entries recorded before this naming keep their group names.
+
 Then, in order. Each step is a normal plan and run:
 
-1. **Plan.** It proposes the travel group (on-prem plus `_azure` in a hybrid tenant), any missing
-   country named location, the travel policy in report-only (`NSP-TRAVEL-CA-01` or
-   `NSP-TRAVEL-TRIP-01`), and `NSP-TRAVEL-SESSION-01` (MFA every 12 hours for travelers).
-   Approve and run.
-2. Put the traveler in the group (on-prem group in a hybrid tenant).
-3. **Promote the travel policy to On** (Enforce).
-4. **Plan again.** Now `NSP-BASE-GEO-01` shows `UpdateInPlace`: it gains the travel group as an
-   exclusion. Approve and run. The traveler can now sign in from the allowed countries.
+1. **Plan.** It proposes the travel group (on-prem plus `_azure` in a hybrid tenant) and any
+   missing country named location. Approve and run. In a hybrid tenant, run the generated script
+   on a DC (see [Hybrid groups](#hybrid-groups-create-sync-bind)).
+2. **Plan again** (the dashboard does this as its next step). It proposes the travel policy
+   (`NSP-TRAVEL-HR-01` or `NSP-TRAVEL-TRIP-01`) and `NSP-TRAVEL-SESSION-01` (MFA, and sign in
+   again every 12 hours). While `NSP-BASE-GEO-01` is On, both are created **On**, and GEO-01
+   excludes the travel group in the same run, after them (it depends on them). Approve all three
+   and run. The traveler can sign in from the allowed countries as soon as the run finishes.
+3. Put the traveler in the group: the `_azure` group straight away, or the AD group once it has
+   synced.
+4. **Hybrid, after the sync:** the dashboard's Travel > "Update travel policies" binds the synced
+   AD group (`bindtravelgroup:HR`), then updates the travel policies to include it.
 
-GEO-01 never exempts a travel group whose travel policy isn't On, so a traveler is never without a
-country restriction.
+Why a travel policy may start On: for its members it blocks everywhere except the home country
+and the allowed countries, which is less than GEO-01 already blocks. Turning it on blocks no one
+new. GEO-01 still never excludes a travel group whose travel policy isn't On, so a traveler is never
+without a country restriction. While GEO-01 is report-only (or not deployed), travel policies are
+created in report-only like any other, and the exclusion follows their promotion.
+
+A travel policy created report-only before this change stays so: promote it (Enforce), then plan
+again to exclude its group from GEO-01.
 
 Retiring runs in the reverse order. A trip retires after its end date; a country entry retires with
 `Remove-NSPConditionalAccessTravel -TenantProfile $profilePath -Key 'CA'`:

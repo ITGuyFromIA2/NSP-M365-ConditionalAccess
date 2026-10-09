@@ -81,20 +81,23 @@ function Get-NSPConditionalAccessDashboardTask {
                 param($s)
                 Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Travel' -Text @(
                     'The baseline blocks sign-ins from outside the home country. Travel makes an exception for a group of people:'
-                    '- A country: a standing group (Travel-<code>) that may sign in from that country until it is retired.'
+                    '- A country: a standing group (Group-Travel-<country>, for example Group-Travel-Croatia) that may sign in from that country until it is retired.'
                     '- A trip: every country on the route (layovers too), with an end date; it is retired after.'
                     'Travelers must use MFA abroad and sign in again regularly. Add people to the travel group in AD or Entra; that is all they need.'
-                    '> The baseline policy keeps blocking them abroad until their travel policy is On (the tool handles the order).'
+                    '> While the baseline country block is On, the travel policies are created On and the baseline lets the group out in the same run.'
+                    '> Hybrid: the AD group is created by a script you run on-premises. After the next sync, choose "Update travel policies" to add it.'
                 )
                 Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                 $what = Read-NSPMenu -Prompt 'Travel' -CancelLabel 'Back' -Choices @(
                     [pscustomobject]@{ Label = 'Allow a country (standing)'; Value = 'Country' }
                     [pscustomobject]@{ Label = 'Add a trip (countries and an end date)'; Value = 'Trip' }
+                    [pscustomobject]@{ Label = 'Update travel policies (after an AD sync, or to finish a step)'; Value = 'Update' }
                     [pscustomobject]@{ Label = 'Import travel policies this tenant already has'; Value = 'Import' }
                     [pscustomobject]@{ Label = 'List travel entries'; Value = 'List' }
                     [pscustomobject]@{ Label = 'Retire a travel entry early'; Value = 'Retire' }
                 )
-                $focus = { param($item) $item.ItemId -like 'NSP-TRAVEL-*' -or $item.ItemId -like 'travelgroup*' -or $item.ItemId -like 'location:*' -or $item.ItemId -eq 'NSP-BASE-GEO-01' -or $item.Action -eq 'Retire' }
+                # bindtravelgroup:<Key> adds the synced AD group once it exists.
+                $focus = { param($item) $item.ItemId -like 'NSP-TRAVEL-*' -or $item.ItemId -like '*travelgroup*' -or $item.ItemId -like 'location:*' -or $item.ItemId -eq 'NSP-BASE-GEO-01' -or $item.Action -eq 'Retire' }
                 switch ($what) {
                     'Country' {
                         $iso = @(Read-NSPConditionalAccessCountry -Prompt 'Country code')
@@ -137,11 +140,99 @@ function Get-NSPConditionalAccessDashboardTask {
                         Remove-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -Key $key -Confirm:$false | Out-Null
                         Write-NSPConsoleLine '  Retiring takes two runs: first the baseline blocks the group abroad again, then the travel policy is deleted. Run this again for the second.' -Role Muted
                     }
+                    'Update' {
+                        Assert-NSPConditionalAccessDashboardReady $s -Inventory
+                        Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Travel' -Focus $focus
+                        return
+                    }
                     default { return }
                 }
                 Read-NSPConditionalAccessText -Prompt 'Recorded. Press Enter to plan and review the changes' | Out-Null
                 $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
                 Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Travel' -Focus $focus
+            }
+        }
+        [pscustomobject]@{ Id = 'Targets'; Label = 'Change who a policy applies to'; Help = 'Leave a user or group out of one policy, bring one in, or manage the service accounts every policy leaves out.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Change who a policy applies to' -Text @(
+                    'Each policy targets who its template says. For one policy, you can add to that:'
+                    '- Leave out a user or group. From a block policy that lets them through; from an MFA policy they no longer need MFA from it.'
+                    '- Bring in a user or group, for a policy that does not already apply to everyone. That restricts them.'
+                    '- Service accounts: left out of every policy that leaves out service accounts (most of them).'
+                    'The change is recorded in the tenant profile, then planned, reviewed, and run like any other, and can be undone.'
+                    '> The template''s own targets (breakglass, the MFA groups) are not changed here.'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
+                $insight = Get-NSPConditionalAccessDashboardInsight -State $s.State -Cache $s.Cache -ConfigRoot $s.ConfigRoot
+                if ($insight.Problem) { throw $insight.Problem }
+                $choices = @($insight.Policies | ForEach-Object { [pscustomobject]@{ Label = "$($_.Id)  $($_.Name)"; Value = $_.Id; Help = $_.Status } })
+                $choices += [pscustomobject]@{ Key = 'S'; Label = 'Service accounts (every policy)'; Value = '<service>' }
+                $policyId = Read-NSPMenu -Prompt 'Which policy?' -CancelLabel 'Back' -Choices $choices
+                if (-not $policyId) { return }
+                $definitions = @(Get-NSPConditionalAccessDefinition) + @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $s.State.Profile)
+                $definition = @($definitions | Where-Object { $_['Id'] -eq $policyId })[0]
+                $everyone = $definition -and @(Get-NSPConditionalAccessMapValue $definition['Users'] 'IncludeUsers') -contains 'All'
+                $changed = $false
+                while ($true) {
+                    $profileNow = Get-Content -LiteralPath $s.State.ProfilePath -Raw | ConvertFrom-Json
+                    Write-NSPConsoleLine ''
+                    if ($policyId -eq '<service>') {
+                        Write-NSPConsoleRule -Title 'Service accounts, left out of every policy that leaves them out'
+                        $rows = @(Get-NSPConditionalAccessPolicyTarget -TenantProfile $profileNow | Where-Object Field -eq 'ServiceAccounts')
+                        $actions = @(
+                            [pscustomobject]@{ Label = 'Add a service account'; Value = 'AddService' }
+                            [pscustomobject]@{ Label = 'Remove a service account'; Value = 'Remove' }
+                        )
+                    } else {
+                        Write-NSPConsoleRule -Title $policyId
+                        foreach ($pair in (Get-NSPConditionalAccessDefinitionSummary -Definition $definition -TenantProfile $profileNow).GetEnumerator()) {
+                            Write-NSPConsoleSegment -Segment @(@(('  {0,-12}' -f $pair.Key), 'Muted'), [string]$pair.Value)
+                        }
+                        $rows = @(Get-NSPConditionalAccessPolicyTarget -TenantProfile $profileNow -PolicyId $policyId | Where-Object Field -ne 'ServiceAccounts')
+                        $actions = @(
+                            [pscustomobject]@{ Label = 'Leave out a user'; Value = 'ExcludeUsers' }
+                            [pscustomobject]@{ Label = 'Leave out a group'; Value = 'ExcludeGroups' }
+                        )
+                        if (-not $everyone) {
+                            $actions += [pscustomobject]@{ Label = 'Bring in a user'; Value = 'IncludeUsers' }
+                            $actions += [pscustomobject]@{ Label = 'Bring in a group'; Value = 'IncludeGroups' }
+                        }
+                        $actions += [pscustomobject]@{ Label = 'Remove one of the additions'; Value = 'Remove' }
+                    }
+                    Write-NSPConsoleLine ''
+                    if ($rows.Count) {
+                        $words = @{ IncludeUsers = 'brought in'; IncludeGroups = 'brought in'; ExcludeUsers = 'left out'; ExcludeGroups = 'left out'; ServiceAccounts = 'service account' }
+                        foreach ($row in $rows) { Write-NSPConsoleSegment -Segment @(@(('  {0,-18}' -f $words[$row.Field]), 'Accent'), $row.Label) }
+                    } else { Write-NSPConsoleLine '  No additions yet.' -Role Muted }
+                    $actions += [pscustomobject]@{ Key = 'P'; Label = $(if ($changed) { 'Done: plan and review the change' } else { 'Plan and review' }); Value = 'Plan' }
+                    $action = Read-NSPMenu -Prompt 'What now?' -CancelLabel 'Back' -Choices $actions
+                    if (-not $action) {
+                        if ($changed) { Write-NSPConsoleLine '  Recorded in the tenant profile. It reaches the tenant when planned and run (P here, or Deploy).' -Role Muted }
+                        return
+                    }
+                    if ($action -eq 'Plan') { break }
+                    if ($action -eq 'Remove') {
+                        if (-not $rows.Count) { continue }
+                        $row = Read-NSPMenu -Prompt 'Remove which?' -CancelLabel 'Back' -Choices @($rows | ForEach-Object { [pscustomobject]@{ Label = "$($_.Label) ($($_.Field))"; Value = $_ } })
+                        if (-not $row) { continue }
+                        if ($row.Field -eq 'ServiceAccounts') { Remove-NSPConditionalAccessPolicyTarget -TenantProfile $s.State.ProfilePath -ServiceAccount -Id $row.Id -Confirm:$false }
+                        else { Remove-NSPConditionalAccessPolicyTarget -TenantProfile $s.State.ProfilePath -PolicyId $policyId -Field $row.Field -Id $row.Id -Confirm:$false }
+                        $changed = $true
+                        continue
+                    }
+                    $kind = if ($action -like '*Groups') { 'Group' } else { 'User' }
+                    $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
+                    $picked = Select-NSPConditionalAccessDirectoryObject -Session $s -Kind $kind -Inventory $inventory
+                    if (-not $picked) { continue }
+                    try {
+                        if ($action -eq 'AddService') { Add-NSPConditionalAccessPolicyTarget -TenantProfile $s.State.ProfilePath -ServiceAccount -Id $picked.Id -Label $picked.Label -Confirm:$false | Out-Null }
+                        else { Add-NSPConditionalAccessPolicyTarget -TenantProfile $s.State.ProfilePath -PolicyId $policyId -Field $action -Id $picked.Id -Label $picked.Label -Confirm:$false | Out-Null }
+                        $changed = $true
+                    } catch { Write-NSPConsoleLine "  $_" -Role Warning }
+                }
+                $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
+                $focus = if ($policyId -eq '<service>') { { param($item) $item.Kind -eq 'Policy' -and $item.Action -eq 'UpdateInPlace' } } else { { param($item) $item.ItemId -eq $policyId }.GetNewClosure() }
+                Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Change who a policy applies to' -Focus $focus
             }
         }
         [pscustomobject]@{ Id = 'TrustedLocations'; Label = 'Update trusted locations'; Help = 'The office public IP addresses the policies treat as the office.'; Action = {

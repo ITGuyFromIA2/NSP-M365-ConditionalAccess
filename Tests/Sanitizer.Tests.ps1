@@ -101,6 +101,23 @@ Describe 'ConvertTo-NSPConditionalAccessSanitizedInventory' {
         (ConvertTo-Json -InputObject $both -Depth 32) | Should -Not -Match 'contoso'
     }
 
+    It 'rewrites the labels of users and groups added to policies' {
+        $tenantProfile = [pscustomobject]@{
+            TenantId = 'dddddddd-1111-2222-3333-444444444444'
+            BreakGlass = [pscustomobject]@{ Ids = @('55555555-aaaa-2222-3333-444444444444'); Labels = @("bg01$($at)contoso.onmicrosoft.com") }
+            PolicyTargets = [pscustomobject]@{ 'NSP-BASE-GEO-01' = [pscustomobject]@{
+                    ExcludeUsers = @([pscustomobject]@{ Id = $script:adminId; Label = "admin$($at)contoso.com" })
+                    ExcludeGroups = @([pscustomobject]@{ Id = '44444444-aaaa-2222-3333-444444444444'; Label = 'Contoso Finance' }, [pscustomobject]@{ Id = '77777777-aaaa-2222-3333-444444444444'; Label = 'Contoso Board' })
+                } }
+        }
+        $both = ConvertTo-NSPConditionalAccessSanitizedInventory -Inventory (Get-TestInventory) -TenantProfile $tenantProfile
+        $targets = $both.TenantProfile.PolicyTargets.'NSP-BASE-GEO-01'
+        $targets.ExcludeUsers[0].Label | Should -Be $both.Inventory.ReferencedUsers[0].UserPrincipalName
+        $targets.ExcludeGroups[0].Label | Should -Be $both.Inventory.Groups[2].displayName
+        $targets.ExcludeGroups[1].Label | Should -Match '^group-\d{3}$'
+        (ConvertTo-Json -InputObject $both -Depth 32) | Should -Not -Match 'contoso'
+    }
+
     It 'leaves Graph annotation keys alone' {
         $script:result.Annotated.PSObject.Properties.Name | Should -Be @('authenticationStrength@odata.context')
     }

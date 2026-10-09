@@ -79,6 +79,12 @@ function Get-NSPConditionalAccessDefinitionSummary {
     }
     $except = @(@(Get-Value $users 'ExcludeUsers') + @(Get-Value $users 'ExcludeGroups') + @(Get-Value $users 'ExcludeRoles') | Where-Object { $_ })
     if ($except.Count) { $out['Except'] = Join-Phrase $except 6 }
+    # Additions in the tenant profile (Add-NSPConditionalAccessPolicyTarget), by name.
+    $added = Get-Value (Get-Value $TenantProfile 'PolicyTargets') ([string](Get-Value $Definition 'Id'))
+    $alsoIn = @(foreach ($field in 'IncludeUsers', 'IncludeGroups') { @(Get-Value $added $field) | Where-Object { $_ } | ForEach-Object { Get-Value $_ 'Label' } })
+    $alsoOut = @(foreach ($field in 'ExcludeUsers', 'ExcludeGroups') { @(Get-Value $added $field) | Where-Object { $_ } | ForEach-Object { Get-Value $_ 'Label' } })
+    if ($alsoIn.Count) { $out['Also for'] = $alsoIn -join ', ' }
+    if ($alsoOut.Count) { $out['Also except'] = $alsoOut -join ', ' }
 
     $apps = Get-Value $Definition 'Applications'
     $actions = @(Get-Value $apps 'UserActions' | Where-Object { $_ })

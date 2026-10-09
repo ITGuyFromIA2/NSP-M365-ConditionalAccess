@@ -61,7 +61,7 @@ retires with Phase 8.
   `.nsp-conditionalaccess/` (ignored).
 - Directory roles are referenced by name (`{Role:GlobalAdministrator}`) through a built-in table
   of role template IDs, replacing the bare GUID list in the legacy ADMIN policy.
-- New policies are always created in report-only (`enabledForReportingButNotEnforced`).
+- New policies are always created in report-only (`enabledForReportingButNotEnforced`), except travel policies while GEO-01 is On (see TravelMFA).
 - Named locations are named `NSP-LOC-<ISO>` for countries. Existing locations are matched by
   content (country list or IP ranges), not by name.
 
@@ -120,7 +120,11 @@ from the profile's travel entries (see TravelMFA). The authoring reference is `d
 One JSON per tenant replaces three legacy mechanisms: the V2 search-string/ControlVars step,
 `CAExport.xml`, and the Master Orchestrator's `ClientAnswers\*.json` picker. It holds the tenant
 ID and domain, the group slots (each a list of object IDs: the synced group plus an optional
-`_azure` companion), the breakglass object IDs, the named-location bindings, and the travel entries.
+`_azure` companion), the breakglass object IDs, the named-location bindings, the travel entries,
+and `PolicyTargets`: users and groups the operator added to one policy's includes or excludes
+(`Add-/Get-/Remove-NSPConditionalAccessPolicyTarget`, 2026-10-09). The resolver appends them after
+the definition's own targets; includes are refused on a policy for every user, and breakglass is
+refused. Service accounts are edited through the same commands (`-ServiceAccount`).
 Display names are stored only as labels for the operator, never as identity (same rule as IntuneApps'
 `TargetingReference.schema.json`). Discovery may *suggest* matches from search strings, but
 ambiguity stops.
@@ -179,7 +183,7 @@ Conditional Access cannot express "block unless in group X *and* in country Y" i
 | Code | Policy |
 |---|---|
 | `NSP-BASE-GEO-01` | Block outside the home country. Excludes **all** travel groups. |
-| `NSP-TRAVEL-<ISO>-01` | Per-country: `Group-Travel-<ISO>` is blocked everywhere except home + that country. |
+| `NSP-TRAVEL-<ISO>-01` | Per-country: `Group-Travel-<Country>` is blocked everywhere except home + that country. |
 | `NSP-TRAVEL-TRIP-NN <TripName>` | Per-trip: the trip group is blocked everywhere except home + every stop. |
 | `NSP-TRAVEL-SESSION-01` | Shared: all travel groups, all apps, MFA, sign-in frequency = MFA session length. |
 
@@ -198,12 +202,21 @@ Conditional Access cannot express "block unless in group X *and* in country Y" i
 - Travel entries live in the tenant profile (`Travel.Entries`), managed with
   `Add-/Get-/Remove-NSPConditionalAccessTravel`. The planner generates the policies from them.
   Countries use the key `<ISO>`; trips use `TRIP-NN`, from a counter that is never reused. Groups
-  are `Group-Travel-<ISO>` and `Group-Travel-Trip-NN`: on-premises plus an `_azure` companion in a
-  hybrid tenant, like the slot groups.
+  are `Group-Travel-<Country>` (the English name, letters only: `Group-Travel-Croatia`,
+  `Group-Travel-UnitedKingdom`; decided 2026-10-09) and `Group-Travel-Trip-NN`: on-premises plus an
+  `_azure` companion in a hybrid tenant, like the slot groups. Policy names say the country too
+  (`NSP-TRAVEL-HR-01 Travel: allow Croatia`); the Id keeps the code. Entries recorded earlier keep
+  their group names.
 - **Create order:** GEO-01 excludes `{TravelGroups:Enforced}`, meaning only groups whose travel
-  policy is owned and **On**. A report-only travel policy restricts nothing, so the order is:
-  create (report-only), promote, re-plan, then the GEO-01 update. The session policy includes
-  `{TravelGroups:Active}`.
+  policy is owned and **On**. The session policy includes `{TravelGroups:Active}`.
+- **Travel policies start On while GEO-01 is On (decided 2026-10-09).** For its members a travel
+  policy blocks less than GEO-01 already does, so creating it On blocks no one new, and the
+  traveler should not wait out a report-only soak. The planner creates the travel policies and
+  NSP-TRAVEL-SESSION-01 On, then plans the GEO-01 exclusion in the same plan, after them
+  (`DependsOn`; a run refuses the exclusion without them, and the plan is ordered so the run
+  writes them first). While GEO-01 is report-only or not owned, travel policies are created in
+  report-only, and the order is: create, promote, re-plan, then the GEO-01 update. This is the one
+  exception to "new policies start in report-only".
 - **Retire order:** an expired or `RetireRequested` entry gets no definition. GEO-01 drops its
   exclusion in the same plan, and the travel policy's `retire:` item stays `RetirePending` until
   no live policy excludes the group. `VerifyRetire` re-checks this against the live tenant before
@@ -337,6 +350,9 @@ dev tenant; `docs/Operations.md` has the commands.
 | Trusted location create, range update, and undo | Pending |
 | Task-based dashboard: proactive inventory, N for a new tenant, guided two-pass deploy | Pending |
 | Admin role holders (`roleAssignments` with `$expand=principal`, role-assignable groups) in the inventory and coverage; coverage app with `RoleManagement.Read.Directory` | Pending |
+| Travel created On with the GEO-01 exclusion in one run (country names in group and policy names) | Pending |
+| Generated on-prem group script: Run with PowerShell on a DC, elevation, OU browser, delta sync offer | Pending (offline: runs against stand-in AD cmdlets, parses in 5.1) |
+| Policy targets: exclude a user from GEO-01, include a group in ADMIN-MFA-01, add a service account | Pending |
 
 ## Draft policy codes (from the legacy set)
 
@@ -429,8 +445,11 @@ hybrid, so the on-prem group / `_azure` / sync flow can be tested there. Design 
   narrower lead is a Conflict. On the dev tenant, similarity alone tied 0.667/0.667 for
   NSP-BASE-MFA-01, which is why legacy names are checked first. Each live policy is claimed at most
   once. Template-based policies are never candidates.
-- **State is never changed by a plan.** Creates use DefaultState (report-only). Updates and adoptions
-  keep the live state. Enforcement is a separate PromoteState plan.
+- **State is never changed by a plan.** Creates use DefaultState (report-only), except travel
+  policies while GEO-01 is On (see TravelMFA). Updates and adoptions keep the live state.
+  Enforcement is a separate PromoteState plan.
+- **Dependencies come first.** Plan items are ordered so each follows what it depends on, since a
+  run goes in plan order (GEO-01 can depend on a travel policy generated after it).
 - **Adoption renames** to the naming standard and updates to the definition, after approval.
 - **Prerequisites.** Hybrid: `CreateOnPremGroup` plus a `CreateGroup` for `<name>_azure`, which the
   policies depend on. Cloud-only: one `CreateGroup`. `CreateNamedLocation` covers a missing country.

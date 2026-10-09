@@ -10,6 +10,11 @@ function Get-NSPConditionalAccessTravelDefinition {
             of Travel.SessionHours (default 12).
         NSP-BASE-GEO-01 excludes a travel group only once its travel policy is On
         ({TravelGroups:Enforced}), so there is never a window without a country restriction.
+        DefaultState is report-only, but the planner creates travel policies On while
+        NSP-BASE-GEO-01 is On: for its members a travel policy blocks less than the baseline
+        already does, so turning it on blocks no one new. The baseline's exclusion then runs
+        after it in the same plan. NSP-TRAVEL-SESSION-01 is created On with them: it reaches only
+        travel group members, and travelers abroad must have it.
         Definitions are generated in the file format and validated like shipped ones.
     #>
     [CmdletBinding()]
@@ -20,10 +25,11 @@ function Get-NSPConditionalAccessTravelDefinition {
 
     $active = @(Get-NSPConditionalAccessTravelEntry -TenantProfile $TenantProfile -Today $Today | Where-Object Status -eq 'Active')
     foreach ($entry in $active) {
-        $where = if ($entry.Kind -eq 'Trip') { "every stop of the trip ($($entry.Countries -join ', '))" } else { $entry.Countries -join ', ' }
+        $names = @($entry.Countries | ForEach-Object { Get-NSPConditionalAccessCountryName $_ }) -join ', '
+        $where = if ($entry.Kind -eq 'Trip') { "every stop of the trip ($names)" } else { $names }
         @{
             Id = $entry.PolicyId
-            Name = if ($entry.Kind -eq 'Trip') { "Trip: $($entry.Name)" } else { "Travel: allow $($entry.Countries -join ', ')" }
+            Name = if ($entry.Kind -eq 'Trip') { "Trip: $($entry.Name)" } else { "Travel: allow $names" }
             Version = 1
             Description = "Members of the travel group are blocked everywhere except the home country and $where."
             DefaultState = 'reportOnly'

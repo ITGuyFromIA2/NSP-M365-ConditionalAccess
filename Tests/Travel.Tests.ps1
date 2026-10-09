@@ -58,11 +58,13 @@ Describe 'TravelMFA lifecycle' {
         $script:plan1 = Get-TenantPlan $script:t
     }
 
-    It '1. plans the travel group (on-premises plus _azure), the country location, and holds both travel policies' {
+    It '1. plans the travel group (on-premises plus _azure), named after the country, the location, and holds both travel policies' {
         (Get-PlanItem $script:plan1 'travelgroup-onprem:FR').Action | Should -Be 'CreateOnPremGroup'
-        (Get-PlanItem $script:plan1 'travelgroup:FR').DisplayName | Should -Be 'Group-Travel-FR_azure'
+        (Get-PlanItem $script:plan1 'travelgroup-onprem:FR').DisplayName | Should -Be 'Group-Travel-France'
+        (Get-PlanItem $script:plan1 'travelgroup:FR').DisplayName | Should -Be 'Group-Travel-France_azure'
         (Get-PlanItem $script:plan1 'location:FR').Action | Should -Be 'CreateNamedLocation'
         (Get-PlanItem $script:plan1 'NSP-TRAVEL-FR-01').Action | Should -Be 'PendingPrerequisite'
+        (Get-PlanItem $script:plan1 'NSP-TRAVEL-FR-01').DisplayName | Should -Be 'NSP-TRAVEL-FR-01 Travel: allow France'
         @((Get-PlanItem $script:plan1 'NSP-TRAVEL-FR-01').DependsOn) | Should -Be @('travelgroup:FR', 'location:FR')
         @((Get-PlanItem $script:plan1 'NSP-TRAVEL-SESSION-01').DependsOn) | Should -Be @('travelgroup:FR')
         (Get-PlanItem $script:plan1 'NSP-BASE-GEO-01').Action | Should -Be 'NoChange'
@@ -73,44 +75,48 @@ Describe 'TravelMFA lifecycle' {
         @($summary | ForEach-Object Result) | Should -Be @('OperatorActionRequired', 'Succeeded', 'Succeeded')
         $entry = (Get-TravelProfile $script:t).Travel.Entries.FR
         $entry.Missing | Should -BeFalse
-        $entry.Labels | Should -Be @('Group-Travel-FR_azure')
+        $entry.Labels | Should -Be @('Group-Travel-France_azure')
         (Get-TravelProfile $script:t).NamedLocations.Countries.FR | Should -Not -BeNullOrEmpty
     }
 
-    It '3. creates the travel policy and the session policy in report-only, and leaves GEO-01 alone' {
-        $plan = Get-TenantPlan $script:t
-        (Get-PlanItem $plan 'NSP-TRAVEL-FR-01').Action | Should -Be 'Create'
-        (Get-PlanItem $plan 'NSP-TRAVEL-SESSION-01').Action | Should -Be 'Create'
-        (Get-PlanItem $plan 'NSP-BASE-GEO-01').Action | Should -Be 'NoChange'
-        Invoke-ApprovedItem $script:t $plan 'NSP-TRAVEL-*' | Out-Null
+    It '3. with GEO-01 On, plans the travel policies On and the GEO-01 exclusion after them, and will not run the exclusion alone' {
+        $script:plan3 = Get-TenantPlan $script:t
+        $travel = Get-PlanItem $script:plan3 'NSP-TRAVEL-FR-01'
+        $travel.Action | Should -Be 'Create'
+        $travel.DesiredBody.state | Should -Be 'enabled'
+        (Get-PlanItem $script:plan3 'NSP-TRAVEL-SESSION-01').DesiredBody.state | Should -Be 'enabled'
+        $geo = Get-PlanItem $script:plan3 'NSP-BASE-GEO-01'
+        $geo.Action | Should -Be 'UpdateInPlace'
+        @($geo.DependsOn) | Should -Be @('NSP-TRAVEL-FR-01')
+        @($geo.Differences | ForEach-Object Field) | Should -Be @('users.excludeGroups')
+        $ids = @($script:plan3.Items | ForEach-Object ItemId)
+        [array]::IndexOf($ids, 'NSP-TRAVEL-FR-01') | Should -BeLessThan ([array]::IndexOf($ids, 'NSP-BASE-GEO-01'))
+        Set-NSPConditionalAccessPlanDecision -Plan $script:plan3.Path -ItemId 'NSP-BASE-GEO-01' -Decision Approve -Confirm:$false | Out-Null
+        { New-NSPConditionalAccessDeploymentRun -Plan $script:plan3.Path -TenantProfile $script:t.ProfilePath -ConfigRoot $script:t.Root } | Should -Throw '*depends on NSP-TRAVEL-FR-01*'
+    }
+
+    It '4. creates the travel policy On before GEO-01 excludes its group, in one run' {
+        $summary = Invoke-ApprovedItem $script:t $script:plan3 'NSP-TRAVEL-*', 'NSP-BASE-GEO-01'
+        @($summary | ForEach-Object ItemId) | Should -Be @('NSP-TRAVEL-FR-01', 'NSP-BASE-GEO-01', 'NSP-TRAVEL-SESSION-01')
+        @($summary | ForEach-Object Result | Sort-Object -Unique) | Should -Be @('Succeeded')
 
         $travelProfile = Get-TravelProfile $script:t
         $travel = $script:t.Fake.Policies[(Get-OwnedId $script:t 'NSP-TRAVEL-FR-01')]
-        $travel.state | Should -Be 'enabledForReportingButNotEnforced'
+        $travel.state | Should -Be 'enabled'
         $travel.conditions.users.includeGroups | Should -Be @($travelProfile.Travel.Entries.FR.Ids)
         $travel.conditions.locations.excludeLocations | Should -Contain $travelProfile.NamedLocations.Countries.FR
         $travel.conditions.locations.excludeLocations | Should -Contain $travelProfile.NamedLocations.Countries.($travelProfile.HomeCountry)
         $travel.grantControls.builtInControls | Should -Be @('block')
         $session = $script:t.Fake.Policies[(Get-OwnedId $script:t 'NSP-TRAVEL-SESSION-01')]
+        $session.state | Should -Be 'enabled'
         $session.sessionControls.signInFrequency.value | Should -Be 12
         $session.sessionControls.signInFrequency.type | Should -Be 'hours'
+        Get-GeoExcludedGroup $script:t | Should -Be @($travelProfile.Travel.Entries.FR.Ids)
     }
 
-    It '4. does not exclude the group from GEO-01 while its travel policy is only report-only' {
-        (Get-PlanItem (Get-TenantPlan $script:t) 'NSP-BASE-GEO-01').Action | Should -Be 'NoChange'
-        Get-GeoExcludedGroup $script:t | Should -BeNullOrEmpty
-    }
-
-    It '5. excludes the group from GEO-01 once the travel policy is promoted to On' {
-        $promotion = New-NSPConditionalAccessPromotionPlan -Inventory (Get-LiveInventory $script:t) -TenantProfile $script:t.ProfilePath -DefinitionId 'NSP-TRAVEL-FR-01' -MinimumSoakDays 0 -ConfigRoot $script:t.Root -Save
-        Invoke-ApprovedItem $script:t $promotion 'NSP-TRAVEL-FR-01' | Out-Null
-
+    It '5. has nothing left to do afterwards' {
         $plan = Get-TenantPlan $script:t
-        $geo = Get-PlanItem $plan 'NSP-BASE-GEO-01'
-        $geo.Action | Should -Be 'UpdateInPlace'
-        @($geo.Differences | ForEach-Object Field) | Should -Be @('users.excludeGroups')
-        Invoke-ApprovedItem $script:t $plan 'NSP-BASE-GEO-01' | Out-Null
-        Get-GeoExcludedGroup $script:t | Should -Be @((Get-TravelProfile $script:t).Travel.Entries.FR.Ids)
+        foreach ($id in 'NSP-TRAVEL-FR-01', 'NSP-TRAVEL-SESSION-01', 'NSP-BASE-GEO-01') { (Get-PlanItem $plan $id).Action | Should -Be 'NoChange' }
     }
 
     It '6. on retirement, first drops the GEO-01 exclusion and holds the travel policy deletion' {
@@ -150,6 +156,37 @@ Describe 'TravelMFA lifecycle' {
         $after = Get-TenantPlan $script:t
         @($after.Items | Where-Object { $_.ItemId -like '*TRAVEL*' }) | Should -BeNullOrEmpty
         (Get-PlanItem $after 'NSP-BASE-GEO-01').Action | Should -Be 'NoChange'
+    }
+}
+
+Describe 'Travel while GEO-01 is report-only' {
+    BeforeAll {
+        Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
+        $script:r = Get-AppliedTenant 'travel-reportonly'
+        $script:r.Fake.Policies[(Get-OwnedId $script:r 'NSP-BASE-GEO-01')].state = 'enabledForReportingButNotEnforced'
+        Add-NSPConditionalAccessTravel -TenantProfile $script:r.ProfilePath -Country 'FR' -Confirm:$false | Out-Null
+        Invoke-ApprovedItem $script:r (Get-TenantPlan $script:r) 'travelgroup*', 'location:FR' | Out-Null
+    }
+
+    It 'creates the travel policies in report-only and leaves GEO-01 alone' {
+        $plan = Get-TenantPlan $script:r
+        (Get-PlanItem $plan 'NSP-TRAVEL-FR-01').DesiredBody.state | Should -Be 'enabledForReportingButNotEnforced'
+        (Get-PlanItem $plan 'NSP-BASE-GEO-01').Action | Should -Be 'NoChange'
+        Invoke-ApprovedItem $script:r $plan 'NSP-TRAVEL-*' | Out-Null
+        $script:r.Fake.Policies[(Get-OwnedId $script:r 'NSP-TRAVEL-FR-01')].state | Should -Be 'enabledForReportingButNotEnforced'
+        (Get-PlanItem (Get-TenantPlan $script:r) 'NSP-BASE-GEO-01').Action | Should -Be 'NoChange'
+        Get-GeoExcludedGroup $script:r | Should -BeNullOrEmpty
+    }
+
+    It 'excludes the group from GEO-01 once the travel policy is promoted to On' {
+        $promotion = New-NSPConditionalAccessPromotionPlan -Inventory (Get-LiveInventory $script:r) -TenantProfile $script:r.ProfilePath -DefinitionId 'NSP-TRAVEL-FR-01' -MinimumSoakDays 0 -ConfigRoot $script:r.Root -Save
+        Invoke-ApprovedItem $script:r $promotion 'NSP-TRAVEL-FR-01' | Out-Null
+        $plan = Get-TenantPlan $script:r
+        $geo = Get-PlanItem $plan 'NSP-BASE-GEO-01'
+        $geo.Action | Should -Be 'UpdateInPlace'
+        @($geo.DependsOn | Where-Object { $_ }) | Should -BeNullOrEmpty
+        Invoke-ApprovedItem $script:r $plan 'NSP-BASE-GEO-01' | Out-Null
+        Get-GeoExcludedGroup $script:r | Should -Be @((Get-TravelProfile $script:r).Travel.Entries.FR.Ids)
     }
 }
 

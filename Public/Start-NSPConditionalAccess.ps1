@@ -32,7 +32,7 @@ function Start-NSPConditionalAccess {
         [string]$ConfigRoot
     )
 
-    Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console' -MinimumVersion '0.1.1' -Reload
+    Import-NSPToolkitModule -Name 'NSP.Console' -MinimumVersion '0.1.1' -Reload
     Import-NSPM365Graph
     # The dashboard is laid out for a large window; maximize it (best effort, never fails).
     Set-NSPConsoleMaximized

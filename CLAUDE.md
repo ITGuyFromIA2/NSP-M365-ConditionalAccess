@@ -9,7 +9,7 @@ Guidance for Claude Code working in this repo.
 live-validation status; read it before changing design. `docs/Operations.md` is the operator
 runbook. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model),
 `C:\GitRepo\NSP-Bootstrap` (test conventions), `NSP-PoSHToolkits\NSP-Console` (prompts),
-`NSP-PoSHToolkits\NSP-Graph` (Graph connection and transport).
+`NSP-PoSHToolkits\NSP-M365-Graph` (Graph connection and transport).
 
 ## Hard rules
 

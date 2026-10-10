@@ -44,7 +44,7 @@ function New-NSPConditionalAccessTenantProfile {
     $proposal = Get-NSPConditionalAccessProfileProposal -Inventory $Inventory
     if (-not $proposal.TenantId) { throw 'The inventory has no TenantId.' }
     if ($Interactive) {
-        Import-NSPToolkitModule -Name 'NSP.Console' -SiblingFolder 'NSP-Console' -MinimumVersion '0.1.1'
+        Import-NSPToolkitModule -Name 'NSP.Console' -MinimumVersion '0.1.1'
         Write-NSPConsoleLine "Tenant profile for $($proposal.TenantDomain) ($($proposal.TenantId))" -Role Heading
     }
 

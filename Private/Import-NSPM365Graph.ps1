@@ -5,5 +5,5 @@ function Import-NSPM365Graph {
     #>
     [CmdletBinding()]
     param()
-    Import-NSPToolkitModule -Name 'NSP.M365.Graph' -SiblingFolder 'NSP-Graph'
+    Import-NSPToolkitModule -Name 'NSP.M365.Graph'
 }

@@ -45,7 +45,7 @@ those pass in the dev tenant. The legacy wizard under [`Legacy/`](Legacy/README.
 - `Microsoft.Graph.Authentication` (installed through NSP.Bootstrap on first connect when
   available). The scheduled task needs it installed for all users.
 - Sibling modules, installed or checked out next to this repository: `NSP.M365.Graph`
-  (`NSP-PoSHToolkits\NSP-Graph`) and, for the dashboard and interactive profile builder,
+  (`NSP-PoSHToolkits\NSP-M365-Graph`) and, for the dashboard and interactive profile builder,
   `NSP.Console` 0.1.1 or later (`NSP-PoSHToolkits\NSP-Console`; an older installed copy is
   passed over for the checkout).
 - Roles:

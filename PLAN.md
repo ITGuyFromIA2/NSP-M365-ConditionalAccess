@@ -34,7 +34,7 @@ retires with Phase 8.
 | Topic | Decision |
 |---|---|
 | Module name | `NSP.M365.ConditionalAccess` (siblings: `NSP.M365.IntuneApps`, `NSP.M365.IntuneManager`, `NSP.M365.Graph`) |
-| Folder / repo | `NSP-ConditionalAccess`: folder and GitHub repo (`ITGuyFromIA2/NSP-ConditionalAccess`, private) renamed 2026-09-24, history preserved |
+| Folder / repo | `NSP-M365-ConditionalAccess`: folder and GitHub repo (`ITGuyFromIA2/NSP-M365-ConditionalAccess`, private), named after the module so the shared sibling loader finds it (renamed from `NSP-ConditionalAccess` 2026-10-09; GitHub redirects the old name). |
 | "CA" abbreviation | **Never.** `NSP-CAManager` owns the `*-CA*` noun space, including Graph functions such as `Connect-CAGraph`. Spell out `ConditionalAccess`. Enforced by `Tests/Module.Tests.ps1`. |
 | Repo visibility | Private. Client data already in history (`CAExport.xml`) is not rewritten. Client data is never committed from now on (`.gitignore`, client-data gate in `tools/Test-Repo.ps1`). |
 | Policy naming standard | Display names start with `NSP-{Part2}-{Part3}-NN`, e.g. `NSP-BASE-MFA-01 Require MFA from non-trusted locations`. This is the naming standard, **not** a discovery key. |

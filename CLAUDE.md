@@ -60,3 +60,18 @@ Pester 5+ (`Describe`/`It`/`Should -Be`). Run `.\tools\Test-Repo.ps1`. Tests run
 in-memory tenant (`Tests/Support/Get-FakeConditionalAccessTenant.ps1`) seeded from the sanitized
 dev-tenant fixture; `Tests/Support/Get-AppliedDevTenant.ps1` gives the tenant after its first run.
 The fake accepts what Graph might not, so live findings go into tests (see PLAN "First live execution").
+
+## Publishing (not adopted yet - do this on next use)
+
+This repo isn't on the shared NSP release routine yet. If it is ever published (the repo is private: publishing to PSGallery makes it public), adopt it first the way
+the published toolkit repos have (NSP-Console, NSP-Toolkit, NSP-ActiveDirectory, NSP-Bootstrap):
+
+- Add `tools\Publish-ToGallery.ps1`: the same thin wrapper those repos carry, which imports
+  NSP.RepoTools and runs `Publish-NSPModule` on this repo. Copy it as-is; all the logic stays in
+  NSP.RepoTools.
+- Dry run first: `.\tools\Publish-ToGallery.ps1 -WhatIf` runs every check (manifest, changelog,
+  clean tree, Gallery version, client references across history, `tools\Test-Repo.ps1`, staged
+  5.1 import) and publishes nothing.
+- At release, change the CHANGELOG heading from `## <version> (unreleased)` to `## <version>`;
+  the routine refuses an unreleased heading.
+- Needs a GitHub remote first if the repo has none (the manifest's ProjectUri should point at it).

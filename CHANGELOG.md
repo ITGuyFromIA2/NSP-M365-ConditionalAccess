@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-11-03)
 
 - Under Windows PowerShell 5.1, the planner never bound an existing synced group to a slot, and
   proposed creating groups instead. A one-item list was unrolled to a single object, whose `.Count`

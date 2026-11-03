@@ -1,6 +1,6 @@
 @{
     RootModule = 'NSP.M365.ConditionalAccess.psm1'
-    ModuleVersion = '0.1.0'
+    ModuleVersion = '0.1.1'
     GUID = '5ce74f80-baa2-4722-a73d-77c47637fe8c'
     Author = 'Network Systems Plus'
     CompanyName = 'Network Systems Plus'
@@ -53,7 +53,7 @@
         PSData = @{
             Tags = @('ConditionalAccess', 'Entra', 'MicrosoftGraph', 'M365', 'NSP')
             ProjectUri = 'https://github.com/ITGuyFromIA2/NSP-M365-ConditionalAccess'
-            ReleaseNotes = 'First release. New policies are always created report-only. See CHANGELOG.md in the repository.'
+            ReleaseNotes = 'Fixes synced group binding under Windows PowerShell 5.1. New policies are always created report-only.'
         }
     }
 }

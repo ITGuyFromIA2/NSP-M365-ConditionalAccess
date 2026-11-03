@@ -393,6 +393,7 @@ Describe 'Scheduled coverage' {
         $plan = Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root
         $plan.Status | Should -Be 'PlanOnly'
         $plan.Command | Should -Match 'Invoke-NSPConditionalAccessCoverageJob'
+        $plan.Command | Should -Match ([regex]::Escape("-ConfigRoot '$($script:root -replace "'", "''")'"))
         $plan.Notes | Should -Match 'no ActiveDirectory module'
         Should -Invoke Register-NSPConditionalAccessScheduledTask -Times 0 -ModuleName NSP.M365.ConditionalAccess
         { Install-NSPConditionalAccessCoverageTask -TenantProfile $script:profilePath -ConfigRoot $script:root -MaxAdds 500 } | Should -Throw '*cannot exceed*'

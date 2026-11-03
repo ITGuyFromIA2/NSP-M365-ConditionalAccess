@@ -1,5 +1,9 @@
 @{
-    # Settings for Find-NSPClientReference (NSP.RepoTools). Tracked: name what is accepted, never a client.
+    # Settings for NSP.RepoTools. Tracked: name what is accepted, never a client.
+    Publish = @{
+        # The pre-module wizard (history keeps it) and the editor workspace stay out of the package.
+        Exclude = @('Legacy/*', '*.code-workspace')
+    }
     ClientSweep = @{
         ExcludePath = @()
         Allow = @(

@@ -10,7 +10,7 @@ function Get-NSPConditionalAccessLocalPath {
         [string]$ConfigRoot
     )
 
-    $root = if ($ConfigRoot) { $ConfigRoot } else { $script:ModuleRoot }
+    $root = if ($ConfigRoot) { $ConfigRoot } else { Get-NSPConditionalAccessStateRoot }
     switch ($Kind) {
         'AppRegistrations' { Join-Path $root 'Config\Local\AppRegistrations' }
         'CoverageApps' { Join-Path $root 'Config\Local\AppRegistrations\Coverage' }

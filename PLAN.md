@@ -36,7 +36,7 @@ retires with Phase 8.
 | Module name | `NSP.M365.ConditionalAccess` (siblings: `NSP.M365.IntuneApps`, `NSP.M365.IntuneManager`, `NSP.M365.Graph`) |
 | Folder / repo | `NSP-M365-ConditionalAccess`: folder and GitHub repo (`ITGuyFromIA2/NSP-M365-ConditionalAccess`, private), named after the module so the shared sibling loader finds it (renamed from `NSP-ConditionalAccess` 2026-10-09; GitHub redirects the old name). |
 | "CA" abbreviation | **Never.** `NSP-CAManager` owns the `*-CA*` noun space, including Graph functions such as `Connect-CAGraph`. Spell out `ConditionalAccess`. Enforced by `Tests/Module.Tests.ps1`. |
-| Repo visibility | Private. Client data already in history (`CAExport.xml`) is not rewritten. Client data is never committed from now on (`.gitignore`, client-data gate in `tools/Test-Repo.ps1`). |
+| Repo visibility | Private. Client data is never committed (`.gitignore`, client-data gate in `tools/Test-Repo.ps1`). The 2026-11-03 NSP.RepoTools sweep of the tree and all history found no client references, and no `CAExport.xml` in any ref. The module itself is published to the PowerShell Gallery (from 0.1.0, 2026-11-03), so the package is public while the repository stays private. |
 | Policy naming standard | Display names start with `NSP-{Part2}-{Part3}-NN`, e.g. `NSP-BASE-MFA-01 Require MFA from non-trusted locations`. This is the naming standard, **not** a discovery key. |
 | Identity | The Graph object `id` returned on create is the identity, stored in a local ownership record. Existing/legacy policies are matched by **normalized content**, not by name. |
 | Graph connection | A shared `NSP.M365.Graph` module holds the connection, paging, app-registration bootstrap, and backend layer. It is not put in NSP.Bootstrap and not copied a third time. |
@@ -318,13 +318,18 @@ A transcript is not built.
 | 4 | Normalize, compare, plan: canonical conversion, hashing, field diff, action resolver (offline), backend parity test | **Done.** Identical plans under PowerShell 5.1 and 7. The backend parity check is read-only (see Graph layer). See "Planning rules". |
 | 5 | Executor: run journal, create/PATCH/named-location/group stages, report-only default; verified against a test tenant | **Done and live-validated** in the dev tenant on 2026-09-25 (see "First live execution"). See "Execution rules". |
 | 6 | Dashboard `Start-NSPConditionalAccess`; legacy V2 menu intents become real entries | **Built and offline-tested** (2026-09-25); reworked 2026-10-01 into a dashboard with guided tasks (see Console). No write path of its own. |
-| 7 | Promotion + monitoring: `PromoteState`, TravelMFA templates and trip retirement, fold in NSP-ConditionalAccessChecks | **Built and offline-tested** (2026-09-25), including undo, synced-group binding, orphan location cleanup, the travel-overlap check, and e-mailed scheduled reports. **Not yet run in a tenant:** see "Live validation" below. |
-| 8 | Retire `Legacy/` (history keeps it), NSP-ConditionalAccessChecks, PoSHRepo `Azure&365/ConditionalAccess/` → `_Attic`, update ClaudeStuff 04/05 | Waits on live validation of Phase 7 in the dev tenant and a first client tenant. |
+| 7 | Promotion + monitoring: `PromoteState`, TravelMFA templates and trip retirement, fold in NSP-ConditionalAccessChecks | **Built and offline-tested** (2026-09-25), including undo, synced-group binding, orphan location cleanup, the travel-overlap check, and e-mailed scheduled reports. Owner-reported as mostly run in a client tenant (2026-11-03) but not recorded: see "Live validation" below. Released as 0.1.0. |
+| 8 | Retire `Legacy/` (history keeps it), NSP-ConditionalAccessChecks, PoSHRepo `Azure&365/ConditionalAccess/` → `_Attic`, update ClaudeStuff 04/05 | Waits on recorded live validation of Phase 7. The owner reports most of it ran in a client tenant (2026-11-03); record it in the greenfield tenant, then retire. |
 
 ## Live validation
 
 What has run against a real tenant, and what is still offline-tested only. Work top to bottom in the
 dev tenant; `docs/Operations.md` has the commands.
+
+**2026-11-03, at the 0.1.0 release:** the owner reports that most rows still marked Pending were
+verified live in a client tenant during development. Which rows was not recorded, so Pending
+below means "not recorded", not "never run". Confirm each one in the next (greenfield) tenant
+and record the date here.
 
 | Area | Status |
 |---|---|
@@ -722,12 +727,13 @@ drove these changes, and its raw inventory stays in the ignored folder:
 - **Local state growth:** scheduled coverage writes a coverage result, a plan, a run, and a job
   report per run. Add retention (the old job kept 30 days) after the first weeks of real use.
 - **Undo of a retired travel policy** (recreate from `PreviousBody` with a new ID) is not built.
-- NSP-Graph's `app-only-registration` branch holds the app-only work; merge it with this branch.
+- ~~NSP-Graph's `app-only-registration` branch~~: merged and published. NSP.M365.Graph 0.1.0
+  already exports `Register-NSPGraphAppOnlyRegistration` and `Connect-NSPGraphAppOnly`; 0.1.3 is
+  current (2026-11-03).
 - **Temporary Access Pass method management** (enable it, allow multi-use) from the tool: deferred by the user (2026-10-01); needs `Policy.ReadWrite.AuthenticationMethod`.
 - Read-only **survey mode** (Graph PowerShell's app, read scopes, no registration) for looking at client tenants without registering the tool there: offered, not built.
-- **NSP.Console 0.1.1** is on NSP-Console's `dashboard-helpers` branch, not merged or published to
-  the Gallery. Until it is, the dashboard loads the sibling checkout, which must be on that branch.
-  The IPSec Master Orchestrator could adopt `Read-NSPMenu` and `Write-NSPConsoleHeader` in place of
+- **NSP.Console 0.1.1** is published (0.1.5 is current on the Gallery, 2026-11-03), so the
+  dashboard no longer needs a sibling checkout on a branch. The IPSec Master Orchestrator could adopt `Read-NSPMenu` and `Write-NSPConsoleHeader` in place of
   its own `Write-Header` and inline yellow keys.
 - **An owned `Deselected` policy is listed; an unowned legacy one is not.** For example, the old
   "Register Security Information - ONLY trusted locations" stays on after switching to TAP. The

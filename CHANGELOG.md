@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-11-03)
+
+First Gallery release. PLAN.md "Live validation" lists what is recorded as run against a tenant.
+
+- Local state without `-ConfigRoot`: an installed module keeps it in
+  `%LOCALAPPDATA%\NSP\ConditionalAccess` (or `$env:NSP_CONDITIONALACCESS_ROOT`), never in its
+  versioned module folder. A Git checkout keeps using its ignored `Config\Local` and
+  `.nsp-conditionalaccess` folders. The scheduled coverage task is always given the installing
+  session's root.
+- Release routine: `tools\Publish-ToGallery.ps1` runs `Publish-NSPModule` from NSP.RepoTools.
+  `Legacy/` and the editor workspace are left out of the package.
 
 - Module skeleton `NSP.M365.ConditionalAccess`: manifest, loader, the single Graph scope list,
   repository checks, and Pester module tests.

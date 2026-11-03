@@ -16,14 +16,16 @@ scheduled, cloud and AD), and undo.
 - `_azure` group creation and duplicate-location cleanup;
 - the TAP-only strength.
 
-Pass offline tests but not yet run in a tenant:
+Pass offline tests. Most were also used in a client tenant during development (owner-reported at
+the 0.1.0 release, 2026-11-03), but the runs are not yet recorded:
 - travel and coverage;
 - on-premises group binding;
 - Security Defaults and trusted locations;
 - the task-based dashboard.
 
-[PLAN.md](PLAN.md) "Live validation" tracks each one. Don't use it in a client tenant until
-those pass in the dev tenant. The legacy wizard under [`Legacy/`](Legacy/README.md) stays until Phase 8.
+[PLAN.md](PLAN.md) "Live validation" tracks each one. Review every plan before approving it,
+and keep new policies report-only until their impact has been read. The legacy wizard under
+[`Legacy/`](Legacy/README.md) stays in the repository until Phase 8; it is not in the Gallery package.
 
 ## Safety model
 
@@ -133,7 +135,11 @@ Every command has help: `Get-Help <command> -Full`.
 
 ## Local state
 
-These contain client identifiers, are ignored by Git, and must never be committed:
+These contain client identifiers and must never be committed. They sit under one root: the
+`-ConfigRoot` a command is given; else `$env:NSP_CONDITIONALACCESS_ROOT`; else the repository
+folder when running from a Git checkout (where these paths are ignored by Git); else, for an
+installed module, `%LOCALAPPDATA%\NSP\ConditionalAccess`. The scheduled coverage task is given
+the root of the session that installed it.
 
 | Path | Holds |
 |---|---|

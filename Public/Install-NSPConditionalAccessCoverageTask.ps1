@@ -42,8 +42,11 @@ function Install-NSPConditionalAccessCoverageTask {
 
     $taskName = "NSP Conditional Access coverage - $(if ($content.TenantDomain) { $content.TenantDomain } else { $tenantId })"
     $modulePath = Join-Path $script:ModuleRoot 'NSP.M365.ConditionalAccess.psd1'
+    # The task account would resolve its own default root (another user's LOCALAPPDATA), so the
+    # job is always given this session's.
+    if (-not $ConfigRoot) { $ConfigRoot = Get-NSPConditionalAccessStateRoot }
     $jobCommand = "Import-Module '$($modulePath -replace "'", "''")' -ErrorAction Stop; " +
-    "`$r = Invoke-NSPConditionalAccessCoverageJob -TenantProfile '$($profilePath -replace "'", "''")'$(if ($ConfigRoot) { " -ConfigRoot '$($ConfigRoot -replace "'", "''")'" }); " +
+    "`$r = Invoke-NSPConditionalAccessCoverageJob -TenantProfile '$($profilePath -replace "'", "''")' -ConfigRoot '$($ConfigRoot -replace "'", "''")'; " +
     "if (`$r.Status -in 'Held', 'Failed') { exit 1 }"
     $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$($jobCommand -replace '"', '\"')`""
 

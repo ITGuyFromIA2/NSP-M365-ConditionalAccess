@@ -1,11 +1,33 @@
 # In-memory tenant for the Fake transport: Conditional Access policies, named locations, groups,
 # custom authentication strengths, and the Security Defaults setting, seeded from an inventory. PATCH replaces each top-level property it names, and a
 # null value removes it. A test can inject a failure: $state.FailNext = @{ Method = 'GET'; Match = 'policies/'; Times = 1 }.
+function ConvertFrom-TestJson {
+    # ConvertFrom-Json -AsHashtable for both hosts: Windows PowerShell 5.1 has no -AsHashtable, so its objects are converted here.
+    param([Parameter(Mandatory)][string]$Json)
+    if ($PSVersionTable.PSVersion.Major -ge 6) { return ConvertFrom-Json -InputObject $Json -AsHashtable }
+    $convert = {
+        param($Value)
+        $self = $MyInvocation.MyCommand.ScriptBlock
+        if ($Value -is [System.Management.Automation.PSCustomObject]) {
+            $table = @{}
+            foreach ($property in $Value.PSObject.Properties) { $table[$property.Name] = & $self $property.Value }
+            return $table
+        }
+        if ($Value -is [array]) {
+            $items = @(foreach ($item in $Value) { , (& $self $item) })
+            return , $items
+        }
+        $Value
+    }
+    & $convert (ConvertFrom-Json -InputObject $Json)
+}
+
 function Get-FakeConditionalAccessTenant {
     param([Parameter(Mandatory)]$Inventory)
 
     # A variable, not a function: GetNewClosure() captures variables only.
-    $toStore = { param($Value) if ($null -eq $Value) { return $null }; ConvertTo-Json -InputObject $Value -Depth 32 | ConvertFrom-Json -AsHashtable }
+    $fromJson = ${function:ConvertFrom-TestJson}
+    $toStore = { param($Value) if ($null -eq $Value) { return $null }; & $fromJson (ConvertTo-Json -InputObject $Value -Depth 32) }.GetNewClosure()
     $state = @{
         Counter = 0
         Policies = [ordered]@{}

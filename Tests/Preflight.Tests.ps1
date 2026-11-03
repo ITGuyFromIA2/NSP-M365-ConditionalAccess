@@ -58,7 +58,7 @@ Describe 'Test-NSPConditionalAccessTenant' {
         )
         $findings = @(Test-NSPConditionalAccessTenant -Inventory $inventory -TenantProfile (Get-TestProfile))
         $risk = Get-Rule $findings 'LockoutRisk'
-        $risk.Count | Should -Be 1
+        @($risk).Count | Should -Be 1
         $risk[0].Severity | Should -Be 'Error'
         $risk[0].Subject | Should -Be 'Internal only'
         $risk[0].Message | Should -Match 'breakglass01'
@@ -116,7 +116,7 @@ Describe 'Test-NSPConditionalAccessTenant' {
 
         $tenantProfile = Get-TestProfile
         $tenantProfile.BreakGlass.Ids = @('u-unknown')
-        (Get-Rule (Test-NSPConditionalAccessTenant -Inventory (Get-TestInventory) -TenantProfile $tenantProfile) 'BreakGlassUnverified').Count | Should -Be 1
+        @(Get-Rule (Test-NSPConditionalAccessTenant -Inventory (Get-TestInventory) -TenantProfile $tenantProfile) 'BreakGlassUnverified').Count | Should -Be 1
     }
 
     It 'reports stale exclusions, missing applications, orphan duplicate locations, and missing slots' {
@@ -126,7 +126,7 @@ Describe 'Test-NSPConditionalAccessTenant' {
         (Get-Rule $findings 'StaleExclusion').Message | Should -Match 'Old policy'
         (Get-Rule $findings 'MissingApplication').Message | Should -Match 'NSP-INTUNE-MFA-02'
         $orphans = Get-Rule $findings 'OrphanNamedLocation'
-        $orphans.Count | Should -Be 1
+        @($orphans).Count | Should -Be 1
         $orphans[0].Subject | Should -Match 'loc-us-1'
         (Get-Rule $findings 'MissingGroupSlot').Subject | Should -Be 'MFACatchAll'
         (Get-Rule $findings 'MissingGroupSlot').Message | Should -Match 'on-premises'
@@ -186,7 +186,7 @@ Describe 'Test-NSPConditionalAccessTenant' {
 
         It 'warns when no enforced policy requires MFA from an admin everywhere, leaving breakglass out' {
             $finding = Get-Rule (Test-NSPConditionalAccessTenant -Inventory (Get-AdminInventory) -TenantProfile (Get-TestProfile)) 'AdminMfaNotEnforced'
-            $finding.Count | Should -Be 1
+            @($finding).Count | Should -Be 1
             $finding[0].Severity | Should -Be 'Warning'
             $finding[0].Message | Should -Match 'admin@contoso\.example \(GlobalAdministrator\)'
             $finding[0].Message | Should -Match 'Deploy NSP-ADMIN-MFA-01'
@@ -205,7 +205,7 @@ Describe 'Test-NSPConditionalAccessTenant' {
 
         It 'does not count a policy that skips trusted locations' {
             $findings = Test-NSPConditionalAccessTenant -Inventory (Get-AdminInventory -Policies @(Get-AdminPolicy -ExcludeLocations 'AllTrusted')) -TenantProfile (Get-TestProfile)
-            (Get-Rule $findings 'AdminMfaNotEnforced').Count | Should -Be 1
+            @(Get-Rule $findings 'AdminMfaNotEnforced').Count | Should -Be 1
         }
 
         It 'notes synced admin accounts' {

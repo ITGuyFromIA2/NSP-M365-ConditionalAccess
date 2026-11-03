@@ -196,7 +196,7 @@ function New-NSPConditionalAccessDeploymentPlan {
     function Get-BindPrerequisite {
         # Returns the bind item's Id, or $null when no single synced group has the expected name.
         param([string]$Key, [string]$Prefix, [string]$Name, [string]$Why)
-        $found = if ($syncedByName.ContainsKey($Name)) { @($syncedByName[$Name]) } else { @() }
+        $found = @(if ($syncedByName.ContainsKey($Name)) { $syncedByName[$Name] })
         if ($found.Count -ne 1) { return $null }
         $id = "bind$($Prefix):$Key"
         if (-not $prerequisites.Contains($id)) {

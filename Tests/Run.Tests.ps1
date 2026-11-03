@@ -182,7 +182,7 @@ Describe 'Invoke-NSPConditionalAccessDeploymentRun' {
 
     It 'records a policy an interrupted attempt already created instead of creating it again' {
         $s = Get-Scenario 'already' -Approve 'NSP-ADMIN-MFA-01'
-        $body = (Get-PlanItem $s.Plan 'NSP-ADMIN-MFA-01').DesiredBody | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+        $body = ConvertFrom-TestJson ((Get-PlanItem $s.Plan 'NSP-ADMIN-MFA-01').DesiredBody | ConvertTo-Json -Depth 20)
         $body.id = 'pre-existing'; $s.Fake.Policies['pre-existing'] = $body
         Invoke-Scenario $s | Out-Null
         $s.Fake.Writes.Count | Should -Be 0

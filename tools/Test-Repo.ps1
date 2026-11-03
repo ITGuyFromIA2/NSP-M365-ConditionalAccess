@@ -27,8 +27,9 @@ $manifestPath = Join-Path $repoRoot 'NSP.M365.ConditionalAccess.psd1'
 $failed = $false
 
 function Get-ModuleSourceFile {
-    Get-ChildItem -LiteralPath $repoRoot -Recurse -File -Include '*.ps1', '*.psm1', '*.psd1', '*.json', '*.md' |
-        Where-Object { $_.FullName -notmatch '\\(Legacy|\.git|Config\\Local|\.nsp-conditionalaccess)\\' }
+    # Filter on Extension: -LiteralPath makes Windows PowerShell 5.1 ignore -Include.
+    Get-ChildItem -LiteralPath $repoRoot -Recurse -File |
+        Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.json', '.md' -and $_.FullName -notmatch '\\(Legacy|\.git|Config\\Local|\.nsp-conditionalaccess)\\' }
 }
 
 Write-Host "`n=== Client-data gate ===" -ForegroundColor Cyan
@@ -57,7 +58,7 @@ if (@($hits).Count) {
 }
 
 Write-Host "`n=== Parser ===" -ForegroundColor Cyan
-$parseFailures = foreach ($file in Get-ChildItem -LiteralPath $repoRoot -Recurse -File -Include '*.ps1', '*.psm1', '*.psd1') {
+$parseFailures = foreach ($file in Get-ChildItem -LiteralPath $repoRoot -Recurse -File | Where-Object Extension -In '.ps1', '.psm1', '.psd1') {
     if ($file.FullName -match '\\\.git\\') { continue }
     $errors = $null
     [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors) | Out-Null

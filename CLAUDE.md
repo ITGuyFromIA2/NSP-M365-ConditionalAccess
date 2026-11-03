@@ -43,6 +43,7 @@ runbook. Sibling references: `C:\GitRepo\NSP-IntuneApps` (shape and safety model
 
 - `$x = if (...) { @(...) }` unrolls: a one-item list becomes a scalar and `@()` becomes `$null`.
   Assign lists directly. Bodies sent to Graph are checked for this in `Tests/Run.Tests.ps1`.
+- In Windows PowerShell 5.1, `.Count` on a single `[pscustomobject]` is `$null`, where 7 gives 1. With the unroll above, this silently took the wrong branch in the planner. Wrap with `@()` before counting or indexing, and run the suite on both hosts.
 - Inside `switch`, `$_` is the switch value; capture the pipeline item first.
 - Variable names are case-insensitive (`$home` is `$HOME`, `$definition` is `$Definition`). A local
   that shares a typed parameter's name keeps the type: `$tenantProfile = <object>` beside

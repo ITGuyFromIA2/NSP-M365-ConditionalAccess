@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Under Windows PowerShell 5.1, the planner never bound an existing synced group to a slot, and
+  proposed creating groups instead. A one-item list was unrolled to a single object, whose `.Count`
+  is `$null` in 5.1. PowerShell 7 was not affected.
+- Tests: the Pester suite now runs under Windows PowerShell 5.1 as well as PowerShell 7, and the gate's file filters work there (`-LiteralPath` makes 5.1 ignore `-Include`).
+
 ## 0.1.0 (2026-11-03)
 
 First Gallery release. PLAN.md "Live validation" lists what is recorded as run against a tenant.

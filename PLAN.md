@@ -346,7 +346,7 @@ and record the date here.
 | Coverage interactive (cloud and AD sides) | Pending |
 | Scheduled coverage: coverage app, certificate, task, one held and one normal run | Pending |
 | E-mailed report via Exchange RBAC for Applications | Pending |
-| Windows PowerShell 5.1 at run time (the scheduled task uses it) | Pending; offline tests import under 5.1 and run under 7 |
+| Windows PowerShell 5.1 at run time (the scheduled task uses it) | Pending live. The offline suite runs under both 5.1 and 7 (2026-11-03); that run found and fixed a 5.1-only planner defect (`BindSyncedGroup`) |
 | Inventory memberships (`transitiveMemberOf` for breakglass and referenced users) | Live (2026-10-01, dev tenant) |
 | Inventory of custom authentication strengths and the Temporary Access Pass settings | Live (2026-10-01, dev tenant): readable with the existing scopes |
 | Travel import and adoption of the imported policies (second client tenant) | Offline against its 2026-10-01 inventory; not run |

@@ -116,7 +116,7 @@ Describe 'TAP-only registration end to end' {
         (Get-PlanItem $plan 'NSP-BASE-REG-03').Action | Should -Be 'Create'
         $script:t.Fake.Bodies.Clear()
         @(Invoke-ApprovedItem $script:t $plan 'NSP-BASE-REG-03')[0].Result | Should -Be 'Succeeded'
-        $sent = $script:t.Fake.Bodies[0] | ConvertFrom-Json -AsHashtable
+        $sent = ConvertFrom-TestJson $script:t.Fake.Bodies[0]
         $sent.grantControls.authenticationStrength.id | Should -Be $script:strengthId
         , $sent.grantControls.builtInControls | Should -BeOfType [object[]] -Because 'an empty list must stay a JSON array'
         $sent.state | Should -Be 'enabledForReportingButNotEnforced'

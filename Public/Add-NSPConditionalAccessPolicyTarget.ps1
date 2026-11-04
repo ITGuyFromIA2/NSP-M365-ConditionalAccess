@@ -45,7 +45,7 @@ function Add-NSPConditionalAccessPolicyTarget {
         $content.ServiceAccounts.Labels = @(@($content.ServiceAccounts.Labels | Where-Object { $_ }) + $Label)
         $what = "Add service account $Label"
     } else {
-        $definitions = @(Get-NSPConditionalAccessDefinition) + @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $content)
+        $definitions = @(Get-NSPConditionalAccessDefinition) + @(Get-NSPConditionalAccessGeneratedDefinition -TenantProfile $content)
         $definition = @($definitions | Where-Object { $_['Id'] -eq $PolicyId })[0]
         if (-not $definition) { throw "No policy definition $PolicyId. Known: $(@($definitions | ForEach-Object { $_['Id'] }) -join ', ')." }
         if ($Field -like 'Include*' -and @(Get-NSPConditionalAccessMapValue $definition['Users'] 'IncludeUsers') -contains 'All') {

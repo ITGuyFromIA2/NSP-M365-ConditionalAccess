@@ -38,6 +38,17 @@ function Resolve-NSPConditionalAccessReference {
             $groups = Get-NSPConditionalAccessMapValue $TenantProfile 'Groups'
             Get-BoundId (Get-NSPConditionalAccessMapValue $groups $Name) "{Group:$Name}"
         }
+        'HomeGroup' {
+            $entry = Get-NSPConditionalAccessMapValue (Get-NSPConditionalAccessMapValue $TenantProfile 'HomeCountryGroups') $Name
+            Get-BoundId $entry "{HomeGroup:$Name}"
+        }
+        'HomeGroups' {
+            if ($Name -ne 'Enforced') { throw "$Context : {HomeGroups:$Name} must be Enforced." }
+            if (-not @(Get-NSPConditionalAccessHomeCountryEntry $TenantProfile).Count) { return }
+            $sets = Get-NSPConditionalAccessMapValue $Directory 'HomeGroups'
+            if ($null -eq $sets) { throw "$Context : {HomeGroups:Enforced} needs the planner's home group set." }
+            @(Get-NSPConditionalAccessMapValue $sets 'Enforced' | Where-Object { $_ })
+        }
         'TravelGroup' {
             $entries = Get-NSPConditionalAccessMapValue (Get-NSPConditionalAccessMapValue $TenantProfile 'Travel') 'Entries'
             Get-BoundId (Get-NSPConditionalAccessMapValue $entries $Name) "{TravelGroup:$Name}"

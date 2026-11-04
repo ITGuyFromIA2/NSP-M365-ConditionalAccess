@@ -20,6 +20,7 @@ function Show-NSPConditionalAccessGuide {
         SVC = 'Service accounts: only from trusted locations, with the ServiceAccountLocations option.'
         RISK = 'Entra ID Protection (needs Entra ID P2), with the RiskPolicies option: MFA on a risky sign-in, a password change for a high-risk user.'
         INTUNE = 'Mobile and Intune: phones and tablets, and device enrollment. Only for clients that use Intune.'
+        HOME = 'Permanent home countries: group-specific geographic restrictions. An enforced travel policy takes over while the person travels.'
         TRAVEL = 'Travel: generated per country or trip. Lets a travel group sign in from abroad, with MFA, while the baseline blocks everyone else.'
     }
     if ($Page -eq 'Overview') {
@@ -70,7 +71,7 @@ function Show-NSPConditionalAccessGuide {
         $members = @($definitions | Where-Object { $_['Id'] -like "NSP-$family-*" })
         # Travel policies are generated from the profile's travel entries, not shipped as files.
         $generated = @()
-        if ($family -eq 'TRAVEL' -and $Session.State.Profile) { $generated = @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $Session.State.Profile) }
+        if ($family -in 'TRAVEL', 'HOME' -and $Session.State.Profile) { $generated = @(Get-NSPConditionalAccessGeneratedDefinition -TenantProfile $Session.State.Profile | Where-Object { $_['Id'] -like "NSP-$family-*" }) }
         $known = @(@($definitions) + @($generated) | ForEach-Object { $_['Id'] })
         $travel = @($insight.Policies | Where-Object { $_.Family -eq $family -and $_.Id -notin $known })
         Clear-NSPConsole
@@ -95,7 +96,8 @@ function Show-NSPConditionalAccessGuide {
             Write-NSPConsoleSegment -Segment @(@("  $($definition['Id']) ", 'Key'), @("$($definition['Name'])  ", 'Strong'), @("[$($state[0])]", $state[1]))
             $summary = Get-NSPConditionalAccessDefinitionSummary -Definition $definition -TenantProfile $Session.State.Profile
             foreach ($key in $summary.Keys) { Write-NSPConsoleSegment -Segment @(@(('      {0,-10}' -f $key), 'Muted'), [string]$summary[$key]) }
-            Write-NSPConsoleLine '      Source    a travel entry in the tenant profile (task: Add travel)' -Role Muted
+            $source = if ($family -eq 'HOME') { 'a home country group in the tenant profile (task: Set home countries for a group)' } else { 'a travel entry in the tenant profile (task: Add travel)' }
+            Write-NSPConsoleLine "      Source    $source" -Role Muted
         }
         foreach ($row in $travel) { Write-NSPConsoleSegment -Segment @(@("  $($row.Id) ", 'Key'), @("$($row.Name)  ", 'Strong'), @("[$($row.Status)]", $row.Role)) }
         if ($family -eq 'TRAVEL' -and -not $travel.Count -and -not $generated.Count) { Write-NSPConsoleLine '  No travel entries in this tenant. Task: Add travel.' -Role Muted }

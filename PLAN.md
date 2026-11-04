@@ -738,3 +738,16 @@ drove these changes, and its raw inventory stays in the ignored folder:
 - **An owned `Deselected` policy is listed; an unowned legacy one is not.** For example, the old
   "Register Security Information - ONLY trusted locations" stays on after switching to TAP. The
   plan could name such policies so they can be turned off by hand.
+
+## 2026-11-04: optional permanent home country groups
+
+Owner-requested extension: keep the tenant default home country, allow group-specific permanent
+home sets, and one travel allowance spanning several countries. Implemented in unreleased 0.1.2.
+
+- `HomeCountryGroups.<two-digit key>` stores Name, Countries, Ids, Labels and RetireRequested in the ignored profile.
+- Generated `NSP-HOME-GEO-NN` blocks outside that entry's countries. New home policies start report-only; a separate promotion precedes the baseline exemption. The group set and applied content must still match before exemption.
+- Home policies exclude enforced travel groups. Travel retirement removes that exclusion first, returning the person to their home rule. One home entry and one travel entry per person; policies intersect rather than union.
+- `-AllowanceName` creates one standing `SET-NN` travel entry for several countries. Existing country and trip entries remain valid and unchanged. No automatic migration of existing tenant entries or memberships.
+- With home groups present, new travel starts report-only; separate promotion and home/baseline updates provide the handoff. Profiles without home groups retain the immediate-create travel exception.
+- Home retirement uses the existing reviewed retirement stages, restoring baseline coverage before deleting the home policy. Groups are retained. Execution guards baseline exemptions, disabling and deletion, including undo paths.
+- Live validation of home groups, combined allowances, handoff and retirement is Pending. Offline evidence is recorded in the workstream handoff after both host gates complete.

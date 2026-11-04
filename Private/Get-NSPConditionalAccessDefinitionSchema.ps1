@@ -38,8 +38,8 @@ function Get-NSPConditionalAccessDefinitionSchema {
         Lists = @(
             @{ Section = 'Users'; Key = 'IncludeUsers'; Target = 'users', 'includeUsers'; References = @('BreakGlass', 'ServiceAccounts'); Keywords = $userKeywords }
             @{ Section = 'Users'; Key = 'ExcludeUsers'; Target = 'users', 'excludeUsers'; References = @('BreakGlass', 'ServiceAccounts'); Keywords = @('GuestsOrExternalUsers') }
-            @{ Section = 'Users'; Key = 'IncludeGroups'; Target = 'users', 'includeGroups'; References = @('Group', 'TravelGroup', 'TravelGroups'); Keywords = @() }
-            @{ Section = 'Users'; Key = 'ExcludeGroups'; Target = 'users', 'excludeGroups'; References = @('Group', 'TravelGroup', 'TravelGroups'); Keywords = @() }
+            @{ Section = 'Users'; Key = 'IncludeGroups'; Target = 'users', 'includeGroups'; References = @('Group', 'TravelGroup', 'TravelGroups', 'HomeGroup', 'HomeGroups'); Keywords = @() }
+            @{ Section = 'Users'; Key = 'ExcludeGroups'; Target = 'users', 'excludeGroups'; References = @('Group', 'TravelGroup', 'TravelGroups', 'HomeGroup', 'HomeGroups'); Keywords = @() }
             @{ Section = 'Users'; Key = 'IncludeRoles'; Target = 'users', 'includeRoles'; References = @('Role'); Keywords = @() }
             @{ Section = 'Users'; Key = 'ExcludeRoles'; Target = 'users', 'excludeRoles'; References = @('Role'); Keywords = @() }
             @{ Section = 'Users'; Key = 'IncludeGuestsOrExternalUsers'; Target = 'users', 'includeGuestsOrExternalUsers'; Values = $guestTypes; Shape = 'GuestTypes' }
@@ -65,7 +65,7 @@ function Get-NSPConditionalAccessDefinitionSchema {
         BuiltInControls = @('block', 'mfa', 'compliantDevice', 'domainJoinedDevice', 'approvedApplication', 'compliantApplication', 'passwordChange')
         SignInFrequencyTypes = @('hours', 'days')
         PersistentBrowserModes = @('always', 'never')
-        ReferencePattern = '^\{(?<kind>BreakGlass|ServiceAccounts|Group|TravelGroups|TravelGroup|Role|App|Location|Country|Strength)(:(?<name>[^{}]+))?\}$'
+        ReferencePattern = '^\{(?<kind>BreakGlass|ServiceAccounts|Group|TravelGroups|TravelGroup|HomeGroups|HomeGroup|Role|App|Location|Country|Strength)(:(?<name>[^{}]+))?\}$'
         IdPattern = '^NSP-[A-Z0-9]+-[A-Z0-9]+-\d{2}$'
     }
 }

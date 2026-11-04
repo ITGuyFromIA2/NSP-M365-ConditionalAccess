@@ -72,7 +72,8 @@ Describe 'Dashboard definition' {
         $tasks = @(InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardTask })
         $menu = InModuleScope NSP.M365.ConditionalAccess { Get-NSPConditionalAccessDashboardMenu }
         $items = @($tasks) + @($menu.Values | ForEach-Object { $_.Items } | ForEach-Object { [pscustomobject]$_ })
-        $tasks.Count | Should -Be 10
+        $tasks.Count | Should -Be 11
+        @($tasks | ForEach-Object { $_.Id }) | Should -Contain 'HomeCountries'
         @($items | ForEach-Object { $_.Id } | Select-Object -Unique).Count | Should -Be $items.Count
         foreach ($item in $items) {
             $item.Label | Should -Not -BeNullOrEmpty
@@ -89,6 +90,41 @@ Describe 'Start-NSPConditionalAccess' {
         Use-Output
     }
 
+    It 'records a permanent home country group through the dashboard without changing membership' {
+        $config = Initialize-ConfigRoot
+        Mock Read-NSPConditionalAccessText { 'Japan residents' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPConditionalAccessCountry { @('US', 'JP') } -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPConfirm { $false } -ModuleName NSP.M365.ConditionalAccess
+        Mock Select-NSPConditionalAccessDirectoryObject { [pscustomobject]@{ Id = '00000000-0000-4000-8000-000000000101'; Label = 'Japan residents' } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Invoke-NSPConditionalAccessGuidedDeployment { } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('HomeCountries', 'Add', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        $entry = Get-NSPConditionalAccessHomeCountryGroup $config.ProfilePath
+        $entry.Countries | Should -Be @('US', 'JP')
+        $entry.Ids | Should -Be @('00000000-0000-4000-8000-000000000101')
+        Should -Invoke Invoke-NSPConditionalAccessGuidedDeployment -Times 1 -Exactly -ModuleName NSP.M365.ConditionalAccess
+    }
+    It 'returns cleanly from change or retire when there are no home groups' {
+        foreach ($action in 'Change', 'Retire') {
+            $config = Initialize-ConfigRoot
+            Use-Answers @('HomeCountries', $action, $null)
+            Start-NSPConditionalAccess -ConfigRoot $config.Root
+        }
+        Should -Invoke Read-NSPMenu -Times 0 -Exactly -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Prompt -eq 'Home group' }
+        Get-Screen | Should -Match 'No active home country groups'
+    }
+    It 'records a combined standing allowance from the travel task' {
+        $config = Initialize-ConfigRoot
+        Mock Read-NSPConditionalAccessText { 'Pacific travel' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPConditionalAccessCountry { @('US', 'JP', 'CA') } -ModuleName NSP.M365.ConditionalAccess
+        Mock Invoke-NSPConditionalAccessGuidedDeployment { } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('Travel', 'Allowance', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        $entry = Get-NSPConditionalAccessTravel $config.ProfilePath
+        $entry.Kind | Should -Be Allowance
+        $entry.PolicyId | Should -Be NSP-TRAVEL-SET-01
+        $entry.Countries | Should -Be 'JP, CA'
+    }
     It 'draws the dashboard: tenant, session, every policy''s status, and what needs attention; quits on Q' {
         $config = Initialize-ConfigRoot
         Use-Answers @($null)

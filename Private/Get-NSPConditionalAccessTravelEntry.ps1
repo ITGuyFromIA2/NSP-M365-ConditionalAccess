@@ -38,7 +38,7 @@ function Get-NSPConditionalAccessTravelEntry {
             Ids = @(Get-NSPConditionalAccessMapValue $entry 'Ids' | Where-Object { $_ })
             DefaultName = Get-NSPConditionalAccessMapValue $entry 'DefaultName'
             ImportedPolicyId = Get-NSPConditionalAccessMapValue $entry 'ImportedPolicyId'
-            PolicyId = if ($kind -eq 'Trip') { "NSP-TRAVEL-$key" } else { "NSP-TRAVEL-$key-01" }
+            PolicyId = if ($kind -in 'Trip', 'Allowance') { "NSP-TRAVEL-$key" } else { "NSP-TRAVEL-$key-01" }
         }
     }
 }

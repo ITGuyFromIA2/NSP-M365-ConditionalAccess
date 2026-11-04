@@ -174,7 +174,7 @@ function New-NSPConditionalAccessTenantProfile {
     # and groups added to policies, and country locations bound for travel.
     if (Test-Path -LiteralPath $profilePath) {
         $previous = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
-        foreach ($section in 'Travel', 'Coverage', 'Options', 'AuthenticationStrengths', 'PolicyTargets') {
+        foreach ($section in 'Travel', 'Coverage', 'Options', 'AuthenticationStrengths', 'PolicyTargets', 'HomeCountryGroups') {
             if ($previous.PSObject.Properties[$section] -and $null -ne $previous.$section) { $tenantProfile[$section] = $previous.$section }
         }
         if ($previous.NamedLocations -and $previous.NamedLocations.Countries) {

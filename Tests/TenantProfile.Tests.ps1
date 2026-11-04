@@ -136,6 +136,7 @@ Describe 'New-NSPConditionalAccessTenantProfile' {
         $saved = Get-Content $result.Path -Raw | ConvertFrom-Json
         $saved | Add-Member -NotePropertyName Travel -NotePropertyValue ([pscustomobject]@{ SessionHours = 12; Entries = [pscustomobject]@{ FR = [pscustomobject]@{ Kind = 'Country'; Countries = @('FR'); Ids = @('g-fr') } } })
         $saved | Add-Member -NotePropertyName AuthenticationStrengths -NotePropertyValue ([pscustomobject]@{ TapOnly = 'str-1' })
+        $saved | Add-Member -NotePropertyName HomeCountryGroups -NotePropertyValue @{ '01' = @{ Name = 'Japan residents'; Countries = @('US', 'JP'); Ids = @('00000000-0000-4000-8000-000000000101') } }
         $saved.NamedLocations.Countries | Add-Member -NotePropertyName FR -NotePropertyValue 'loc-fr'
         $saved | ConvertTo-Json -Depth 10 | Set-Content $result.Path
 
@@ -145,6 +146,8 @@ Describe 'New-NSPConditionalAccessTenantProfile' {
         $after.Travel.Entries.FR.Ids | Should -Be @('g-fr')
         $after.AuthenticationStrengths.TapOnly | Should -Be 'str-1'
         $after.NamedLocations.Countries.FR | Should -Be 'loc-fr'
+        $after.HomeCountryGroups.'01'.Countries | Should -Be @('US', 'JP')
+        $after.HomeCountryGroups.'01'.Ids | Should -Be @('00000000-0000-4000-8000-000000000101')
     }
 
     It 'produces a profile the resolver uses, and refuses policies that need a missing slot' {

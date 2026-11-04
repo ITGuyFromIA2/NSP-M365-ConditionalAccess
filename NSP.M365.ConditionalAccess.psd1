@@ -1,6 +1,6 @@
 @{
     RootModule = 'NSP.M365.ConditionalAccess.psm1'
-    ModuleVersion = '0.1.1'
+    ModuleVersion = '0.1.2'
     GUID = '5ce74f80-baa2-4722-a73d-77c47637fe8c'
     Author = 'Network Systems Plus'
     CompanyName = 'Network Systems Plus'
@@ -15,6 +15,7 @@
         'Get-NSPConditionalAccessCoverage'
         'Get-NSPConditionalAccessCoverageMailSetup'
         'Get-NSPConditionalAccessDefinition'
+        'Get-NSPConditionalAccessHomeCountryGroup'
         'Get-NSPConditionalAccessInventory'
         'Get-NSPConditionalAccessPlanSummary'
         'Get-NSPConditionalAccessPolicyTarget'
@@ -36,7 +37,9 @@
         'Register-NSPConditionalAccessCoverageApp'
         'Remove-NSPConditionalAccessPolicyTarget'
         'Remove-NSPConditionalAccessTravel'
+        'Remove-NSPConditionalAccessHomeCountryGroup'
         'Resolve-NSPConditionalAccessPolicy'
+        'Set-NSPConditionalAccessHomeCountryGroup'
         'Set-NSPConditionalAccessCoverageSetting'
         'Set-NSPConditionalAccessPlanDecision'
         'Set-NSPConditionalAccessTenantOption'
@@ -53,7 +56,7 @@
         PSData = @{
             Tags = @('ConditionalAccess', 'Entra', 'MicrosoftGraph', 'M365', 'NSP')
             ProjectUri = 'https://github.com/ITGuyFromIA2/NSP-M365-ConditionalAccess'
-            ReleaseNotes = 'Fixes synced group binding under Windows PowerShell 5.1. New policies are always created report-only.'
+            ReleaseNotes = 'Adds optional group-specific home countries and combined standing travel allowances. Existing single-home workflows are preserved; new home policies and travel in profiles with home groups start report-only.'
         }
     }
 }

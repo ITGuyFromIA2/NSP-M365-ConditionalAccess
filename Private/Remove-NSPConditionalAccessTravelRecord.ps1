@@ -9,6 +9,7 @@ function Remove-NSPConditionalAccessTravelRecord {
         [Parameter(Mandatory)][string]$ProfilePath,
         [Parameter(Mandatory)][string]$DefinitionId,
         [string]$TravelKey,
+        [string]$HomeKey,
         [string]$ConfigRoot
     )
 
@@ -22,6 +23,10 @@ function Remove-NSPConditionalAccessTravelRecord {
         }
     }
     $tenantProfile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
+    if ($HomeKey -and $tenantProfile.HomeCountryGroups -and $tenantProfile.HomeCountryGroups.PSObject.Properties[$HomeKey]) {
+        $tenantProfile.HomeCountryGroups.PSObject.Properties.Remove($HomeKey)
+        Save-NSPConditionalAccessJson -InputObject $tenantProfile -Path $ProfilePath
+    }
     if ($TravelKey -and $tenantProfile.Travel -and $tenantProfile.Travel.Entries -and $tenantProfile.Travel.Entries.PSObject.Properties[$TravelKey]) {
         $tenantProfile.Travel.Entries.PSObject.Properties.Remove($TravelKey)
         Save-NSPConditionalAccessJson -InputObject $tenantProfile -Path $ProfilePath

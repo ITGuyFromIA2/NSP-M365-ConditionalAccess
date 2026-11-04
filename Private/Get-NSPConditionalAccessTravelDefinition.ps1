@@ -1,7 +1,7 @@
 function Get-NSPConditionalAccessTravelDefinition {
     <#
     .SYNOPSIS
-        Generates the TravelMFA policy definitions for a tenant profile's active travel entries.
+        Generates the TravelMFA definitions for active countries, multi-country allowances and trips.
     .DESCRIPTION
         Conditional Access cannot say "block unless in group X and in country Y" in one policy, so:
           - NSP-TRAVEL-<ISO>-01 / NSP-TRAVEL-TRIP-<NN>: the entry's travel group is blocked everywhere
@@ -15,6 +15,7 @@ function Get-NSPConditionalAccessTravelDefinition {
         already does, so turning it on blocks no one new. The baseline's exclusion then runs
         after it in the same plan. NSP-TRAVEL-SESSION-01 is created On with them: it reaches only
         travel group members, and travelers abroad must have it.
+        With home groups configured, the planner keeps new travel policies report-only.
         Definitions are generated in the file format and validated like shipped ones.
     #>
     [CmdletBinding()]
@@ -29,7 +30,7 @@ function Get-NSPConditionalAccessTravelDefinition {
         $where = if ($entry.Kind -eq 'Trip') { "every stop of the trip ($names)" } else { $names }
         @{
             Id = $entry.PolicyId
-            Name = if ($entry.Kind -eq 'Trip') { "Trip: $($entry.Name)" } else { "Travel: allow $names" }
+            Name = if ($entry.Kind -eq 'Allowance') { "Travel: $($entry.Name)" } elseif ($entry.Kind -eq 'Trip') { "Trip: $($entry.Name)" } else { "Travel: allow $names" }
             Version = 1
             Description = "Members of the travel group are blocked everywhere except the home country and $where."
             DefaultState = 'reportOnly'

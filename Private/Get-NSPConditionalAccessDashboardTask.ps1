@@ -77,19 +77,84 @@ function Get-NSPConditionalAccessDashboardTask {
                 }
             }
         }
+        [pscustomobject]@{ Id = 'HomeCountries'; Label = 'Set home countries for a group'; Help = 'Permanent home countries for residents based in more than one country.'; Action = {
+                param($s)
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Home countries' -Text @(
+                    'The default home country stays unchanged for everyone else.'
+                    'An existing group can have its own permanent set, for example US and Japan for Japan-based staff.'
+                    'This does not put residents under the travel MFA/session policy. Keep each person in one home entry.'
+                    'A new home policy starts report-only. Turn it on after review, then return here to update the baseline exemption.'
+                    'Travel uses its own group: a single allowance or trip must list all countries that traveler needs, including their homes.'
+                )
+                Assert-NSPConditionalAccessDashboardReady $s -Inventory -TenantProfile
+                $entries = @(Get-NSPConditionalAccessHomeCountryGroup $s.State.ProfilePath)
+                $what = Read-NSPMenu -Prompt 'Home countries' -CancelLabel 'Back' -Choices @(
+                    [pscustomobject]@{ Label = 'Add a home country group'; Value = 'Add' }
+                    [pscustomobject]@{ Label = 'Change a home group country set'; Value = 'Change' }
+                    [pscustomobject]@{ Label = 'List home country groups'; Value = 'List' }
+                    [pscustomobject]@{ Label = 'Retire a home country group'; Value = 'Retire' }
+                    [pscustomobject]@{ Label = 'Update home and travel policies (finish a step)'; Value = 'Update' }
+                )
+                if (-not $what) { return }
+                if ($what -eq 'List') { $entries | Format-Table Key, Name, Countries, Status, PolicyId -Wrap | Out-Host; return }
+                if ($what -in 'Change', 'Retire') {
+                    if (-not @($entries | Where-Object Status -eq 'Active').Count) { Write-NSPConsoleLine '  No active home country groups.' -Role Muted; return }
+                    $entry = Read-NSPMenu -Prompt 'Home group' -CancelLabel 'Back' -Choices @($entries | Where-Object Status -eq 'Active' | ForEach-Object {
+                        [pscustomobject]@{ Label = "$($_.Name) ($($_.Countries -join ', '))"; Value = $_ }
+                    })
+                    if (-not $entry) { return }
+                    if ($what -eq 'Retire') {
+                        Remove-NSPConditionalAccessHomeCountryGroup -TenantProfile $s.State.ProfilePath -Key $entry.Key -Confirm:$false | Out-Null
+                    }
+                }
+                if ($what -in 'Add', 'Change') {
+                    $setting = @{ TenantProfile = $s.State.ProfilePath; Confirm = $false }
+                    if ($what -eq 'Change') {
+                        $setting.Key = $entry.Key; $setting.Name = $entry.Name
+                        $setting.GroupId = $entry.Ids; $setting.GroupLabel = $entry.Labels
+                    } else {
+                        $number = 1
+                        while (('{0:D2}' -f $number) -in @($entries | ForEach-Object { $_.Key })) { $number++ }
+                        if ($number -gt 99) { throw 'All home country group keys are in use.' }
+                        $setting.Key = '{0:D2}' -f $number
+                        $setting.Name = Read-NSPConditionalAccessText -Prompt 'Name (for example Japan-based users)'
+                        if (-not $setting.Name) { return }
+                        $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
+                        $ids = @(); $labels = @()
+                        do {
+                            $picked = Select-NSPConditionalAccessDirectoryObject -Session $s -Kind Group -Inventory $inventory
+                            if (-not $picked) { return }
+                            $ids += $picked.Id; $labels += $picked.Label
+                        } while (Read-NSPConfirm -Prompt 'Bind another group with the same home countries (for example its cloud companion)?')
+                        $setting.GroupId = $ids; $setting.GroupLabel = $labels
+                    }
+                    $countries = @(Read-NSPConditionalAccessCountry -Prompt 'All home country codes for this group, comma separated (for example US, JP)' -Multiple)
+                    if (-not $countries.Count) { return }
+                    $setting.Country = $countries
+                    Set-NSPConditionalAccessHomeCountryGroup @setting | Format-Table Key, Name, Countries, PolicyId -Wrap | Out-Host
+                }
+                $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
+                Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Home countries' -Focus {
+                    param($item)
+                    $item.DefinitionId -like 'NSP-HOME-*' -or $item.DefinitionId -like 'NSP-TRAVEL-*' -or $item.ItemId -like 'location:*' -or $item.ItemId -eq 'NSP-BASE-GEO-01'
+                }
+            }
+        }
         [pscustomobject]@{ Id = 'Travel'; Label = 'Add travel'; Help = 'Let someone sign in from another country, for a while or for good.'; Action = {
                 param($s)
                 Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Travel' -Text @(
                     'The baseline blocks sign-ins from outside the home country. Travel makes an exception for a group of people:'
                     '- A country: a standing group (Group-Travel-<country>, for example Group-Travel-Croatia) that may sign in from that country until it is retired.'
                     '- A trip: every country on the route (layovers too), with an end date; it is retired after.'
+                    '- Several standing destinations: put them in one allowance, including each home country needed. Separate travel groups intersect; they do not combine.'
                     'Travelers must use MFA abroad and sign in again regularly. Add people to the travel group in AD or Entra; that is all they need.'
-                    '> While the baseline country block is On, the travel policies are created On and the baseline lets the group out in the same run.'
+                    '> With one default home country and its baseline On, travel policies are created On as before. With permanent home groups, new travel starts report-only: promote it, then update the home and baseline exclusions.'
                     '> Hybrid: the AD group is created by a script you run on-premises. After the next sync, choose "Update travel policies" to add it.'
                 )
                 Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                 $what = Read-NSPMenu -Prompt 'Travel' -CancelLabel 'Back' -Choices @(
                     [pscustomobject]@{ Label = 'Allow a country (standing)'; Value = 'Country' }
+                    [pscustomobject]@{ Label = 'Allow several countries in one standing travel group'; Value = 'Allowance' }
                     [pscustomobject]@{ Label = 'Add a trip (countries and an end date)'; Value = 'Trip' }
                     [pscustomobject]@{ Label = 'Update travel policies (after an AD sync, or to finish a step)'; Value = 'Update' }
                     [pscustomobject]@{ Label = 'Import travel policies this tenant already has'; Value = 'Import' }
@@ -97,12 +162,19 @@ function Get-NSPConditionalAccessDashboardTask {
                     [pscustomobject]@{ Label = 'Retire a travel entry early'; Value = 'Retire' }
                 )
                 # bindtravelgroup:<Key> adds the synced AD group once it exists.
-                $focus = { param($item) $item.ItemId -like 'NSP-TRAVEL-*' -or $item.ItemId -like '*travelgroup*' -or $item.ItemId -like 'location:*' -or $item.ItemId -eq 'NSP-BASE-GEO-01' -or $item.Action -eq 'Retire' }
+                $focus = { param($item) $item.ItemId -like 'NSP-TRAVEL-*' -or $item.ItemId -like 'NSP-HOME-*' -or $item.ItemId -like '*travelgroup*' -or $item.ItemId -like 'location:*' -or $item.ItemId -eq 'NSP-BASE-GEO-01' -or $item.Action -eq 'Retire' }
                 switch ($what) {
                     'Country' {
                         $iso = @(Read-NSPConditionalAccessCountry -Prompt 'Country code')
                         if (-not $iso.Count) { return }
                         Add-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -Country $iso[0] -Confirm:$false | Format-Table Key, PolicyId, DefaultName | Out-Host
+                    }
+                    'Allowance' {
+                        $name = Read-NSPConditionalAccessText -Prompt 'Allowance name (for example Pacific travel)'
+                        if (-not $name) { return }
+                        $countries = @(Read-NSPConditionalAccessCountry -Prompt 'All allowed country codes, including home countries and layovers' -Multiple)
+                        if (-not $countries.Count) { return }
+                        Add-NSPConditionalAccessTravel -TenantProfile $s.State.ProfilePath -AllowanceName $name -Country $countries -Confirm:$false | Format-Table Key, PolicyId, DefaultName | Out-Host
                     }
                     'Trip' {
                         $name = Read-NSPConditionalAccessText -Prompt 'Trip name (for example Smith Germany May)'
@@ -169,7 +241,7 @@ function Get-NSPConditionalAccessDashboardTask {
                 $choices += [pscustomobject]@{ Key = 'S'; Label = 'Service accounts (every policy)'; Value = '<service>' }
                 $policyId = Read-NSPMenu -Prompt 'Which policy?' -CancelLabel 'Back' -Choices $choices
                 if (-not $policyId) { return }
-                $definitions = @(Get-NSPConditionalAccessDefinition) + @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $s.State.Profile)
+                $definitions = @(Get-NSPConditionalAccessDefinition) + @(Get-NSPConditionalAccessGeneratedDefinition -TenantProfile $s.State.Profile)
                 $definition = @($definitions | Where-Object { $_['Id'] -eq $policyId })[0]
                 $everyone = $definition -and @(Get-NSPConditionalAccessMapValue $definition['Users'] 'IncludeUsers') -contains 'All'
                 $changed = $false

@@ -67,7 +67,7 @@ function New-NSPConditionalAccessDeploymentPlan {
     if (-not $Definition) {
         $shipped = @(Get-NSPConditionalAccessDefinition)
         $Definition = @($shipped | Where-Object { Test-NSPConditionalAccessDefinitionSelected -Definition $_ -TenantProfile $TenantProfile }) +
-            @(Get-NSPConditionalAccessTravelDefinition -TenantProfile $TenantProfile)
+            @(Get-NSPConditionalAccessGeneratedDefinition -TenantProfile $TenantProfile)
         $deselected = @($shipped | Where-Object { -not (Test-NSPConditionalAccessDefinitionSelected -Definition $_ -TenantProfile $TenantProfile) })
     }
     function Get-Value { param($Object, [string]$Key) Get-NSPConditionalAccessMapValue $Object $Key }
@@ -116,6 +116,7 @@ function New-NSPConditionalAccessDeploymentPlan {
         if ($owned) { $owned.ClaimedBy = $ownedId }
     }
 
+    $homeEntries = @(Get-NSPConditionalAccessHomeCountryEntry $TenantProfile)
     # --- Travel ----------------------------------------------------------------------------------
     # Active: every current travel group. Enforced: those whose travel policy is owned and On; only
     # these are excluded from NSP-BASE-GEO-01, so a traveler always has a country restriction.
@@ -126,7 +127,10 @@ function New-NSPConditionalAccessDeploymentPlan {
     $enforcedTravelIds = @(foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) {
             $record = $ownership[$travel.PolicyId]
             $live = if ($record) { $liveById[[string]$record.ObjectId] } else { $null }
-            if ($live -and $live.State -eq 'enabled') { $travel.Ids }
+            if ($live -and $live.State -eq 'enabled') {
+                $targetsMatch = (@(Get-Value $live.Canonical 'users.includeGroups' | Sort-Object) -join ',') -eq (@($travel.Ids | Sort-Object) -join ',')
+                if (-not $homeEntries.Count -or ($targetsMatch -and $live.Hash -eq $record.AppliedHash)) { $travel.Ids }
+            }
         })
     # Travel policies found by Import-NSPConditionalAccessTravel are reserved for their travel
     # definition until it owns them. An enabled imported policy already restricts its group.
@@ -141,16 +145,34 @@ function New-NSPConditionalAccessDeploymentPlan {
     }
     $enforcedTravelIds = @($enforcedTravelIds) + @(foreach ($travel in @($travelEntries | Where-Object Status -eq 'Active')) {
             $live = $imports[$travel.PolicyId]
-            if ($live -and $live.State -eq 'enabled') { $travel.Ids }
+            if ($live -and $live.State -eq 'enabled') {
+                $targetsMatch = (@(Get-Value $live.Canonical 'users.includeGroups' | Sort-Object) -join ',') -eq (@($travel.Ids | Sort-Object) -join ',')
+                if (-not $homeEntries.Count -or $targetsMatch) { $travel.Ids }
+            }
         })
     # While the owned NSP-BASE-GEO-01 is On, new travel policies are created On (see Actions).
     $geoRecord = $ownership['NSP-BASE-GEO-01']
     $geoLive = if ($geoRecord) { $liveById[[string]$geoRecord.ObjectId] } else { $null }
-    $travelCreatedOn = [bool]($geoLive -and $geoLive.State -eq 'enabled')
+    # Existing single-home profiles keep their immediate travel flow. With group-specific homes,
+    # a travel policy could narrow a resident's normal countries: review in report-only first.
+    $travelCreatedOn = [bool]($geoLive -and $geoLive.State -eq 'enabled' -and -not $homeEntries.Count)
     $resolveDirectory = @{
         Applications = $applications
         TravelGroups = @{ Active = $activeTravelIds; Enforced = $enforcedTravelIds }
     }
+
+    # Exempt home groups only when their owned policy is On and still covers the configured groups.
+    $resolveDirectory.HomeGroups = @{ Enforced = @() }
+    $enforcedHomeIds = @(foreach ($homeEntry in @($homeEntries | Where-Object Status -eq 'Active')) {
+        $record = $ownership[$homeEntry.PolicyId]
+        $live = if ($record) { $liveById[[string]$record.ObjectId] } else { $null }
+        if ($live -and $live.State -eq 'enabled' -and $live.Hash -eq $record.AppliedHash) {
+            $actual = @(Get-Value $live.Canonical 'users.includeGroups')
+            # Canonical properties are flattened; the exact target group set must be unchanged.
+            if ((@($actual | Sort-Object) -join ',') -eq (@($homeEntry.Ids | Sort-Object) -join ',')) { $homeEntry.Ids }
+        }
+    })
+    $resolveDirectory.HomeGroups.Enforced = $enforcedHomeIds
 
     # --- Prerequisites -----------------------------------------------------------------------
     $prerequisites = [ordered]@{}
@@ -344,6 +366,11 @@ function New-NSPConditionalAccessDeploymentPlan {
                     $iso = if ($reference.Name -eq 'Home') { Get-Value $TenantProfile 'HomeCountry' } else { $reference.Name }
                     if (-not $iso) { $blocked.Add('{Country:Home} needs HomeCountry in the tenant profile') }
                     elseif (-not (Get-Value $countries $iso)) { $missing.Add(@{ Kind = 'Country'; Name = $iso }) }
+                }
+                'HomeGroup' {
+                    $homeEntry = @($homeEntries | Where-Object Key -eq $reference.Name)[0]
+                    if (-not $homeEntry) { $blocked.Add("No home country group '$($reference.Name)' is configured") }
+                    elseif (@($homeEntry.Ids | Where-Object { -not $groupSynced.ContainsKey([string]$_) }).Count) { $blocked.Add('A bound home country group is missing from the inventory; refresh or repair the binding') }
                 }
                 'TravelGroup' {
                     $travel = $travelByKey[$reference.Name]
@@ -551,7 +578,7 @@ function New-NSPConditionalAccessDeploymentPlan {
     # --- Travel retirement --------------------------------------------------------------------
     # Reverse of the create order: the group must leave every other policy's exclusions (in
     # practice NSP-BASE-GEO-01, which this same plan updates) before its travel policy is deleted.
-    $retireItems = foreach ($travel in @($travelEntries | Where-Object Status -ne 'Active')) {
+    $retireItems = foreach ($travel in @(@($travelEntries) + @($homeEntries) | Where-Object Status -ne 'Active')) {
         $record = $ownership[$travel.PolicyId]
         $live = if ($record) { $liveById[[string]$record.ObjectId] } else { $null }
         $why = if ($travel.Status -eq 'Expired') { "The trip ended $($travel.EndDate)." } else { 'Retirement was requested.' }
@@ -560,7 +587,7 @@ function New-NSPConditionalAccessDeploymentPlan {
                 $excluded = @(Get-List (Get-Value (Get-Value $policy 'conditions') 'users') 'excludeGroups')
                 if (@($travel.Ids | Where-Object { $_ -in $excluded }).Count) { Get-Value $policy 'displayName' }
             })
-        $extra = @{ DefinitionId = $travel.PolicyId; DisplayName = if ($live) { $live.DisplayName } else { $travel.PolicyId }; DesiredBody = [ordered]@{ travelKey = $travel.Key } }
+        $extra = @{ DefinitionId = $travel.PolicyId; DisplayName = if ($live) { $live.DisplayName } else { $travel.PolicyId }; DesiredBody = $(if ($travel.PolicyId -like 'NSP-HOME-*') { [ordered]@{ homeKey = $travel.Key } } else { [ordered]@{ travelKey = $travel.Key } }) }
         if ($live) { $extra += @{ LiveObjectId = $live.Id; LiveDisplayName = $live.DisplayName; LiveState = $live.State; LiveHash = $live.Hash; Confidence = 'Owned' } }
         if ($excludedBy.Count) {
             $extra.Reason = "$why Its group is still excluded by: $($excludedBy -join ', '). Approve and run that update first (it restores the country restriction), then re-plan to retire."

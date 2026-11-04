@@ -124,6 +124,50 @@ function Invoke-NSPConditionalAccessRunStage {
         @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object { (Get-Value $_ 'displayName') -ceq $Name })
     }
 
+    function Assert-HomePolicyCanStop {
+        if ($Item.DefinitionId -notlike 'NSP-HOME-GEO-*') { return }
+        $live = Get-LivePolicy $Item.LiveObjectId
+        if (-not $live) { return }
+        $groupIds = @(Get-Value (Get-Value (Get-Value $live 'conditions') 'users') 'includeGroups')
+        $blocking = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object {
+            (Get-Value $_ 'id') -ne $Item.LiveObjectId -and
+            @(@(Get-Value (Get-Value (Get-Value $_ 'conditions') 'users') 'excludeGroups') | Where-Object { $_ -in $groupIds }).Count
+        })
+        if ($blocking.Count) { throw 'The home group is still excluded by another policy. Request home group retirement, apply the baseline update, then re-plan before disabling or deleting its protection.' }
+    }
+    function Assert-GeographicExemptionsProtected {
+        param($Body = $Item.DesiredBody)
+        if ($Item.DefinitionId -ne 'NSP-BASE-GEO-01' -and $Item.DefinitionId -notlike 'NSP-HOME-GEO-*') { return }
+        $tenantProfileData = Get-Content -LiteralPath $Run.ProfilePath -Raw | ConvertFrom-Json
+        $excluded = @(Get-Value (Get-Value (Get-Value $Body 'conditions') 'users') 'excludeGroups')
+        $ownership = Get-NSPConditionalAccessOwnership -TenantId $Run.TenantId -ConfigRoot $ConfigRoot
+        $homes = @(Get-NSPConditionalAccessHomeCountryEntry $tenantProfileData)
+        if (-not $homes.Count) { return }
+        foreach ($travel in @(Get-NSPConditionalAccessTravelEntry $tenantProfileData | Where-Object Status -eq 'Active')) {
+            if (-not @($travel.Ids | Where-Object { $_ -in $excluded }).Count) { continue }
+            $record = $ownership[$travel.PolicyId]
+            $policyId = if ($record) { $record.ObjectId } else { $travel.ImportedPolicyId }
+            $live = if ($policyId) { Get-LivePolicy $policyId } else { $null }
+            $included = @(Get-Value (Get-Value (Get-Value $live 'conditions') 'users') 'includeGroups')
+            if (-not $live -or (Get-Value $live 'state') -ne 'enabled' -or
+                ($record -and (Get-PolicyHash $live) -ne $record.AppliedHash) -or
+                (@($included | Sort-Object) -join ',') -ne (@($travel.Ids | Sort-Object) -join ',')) {
+                throw 'A travel policy is no longer enforced for its bound groups. Nothing was written; refresh the inventory and re-plan.'
+            }
+        }
+        if ($Item.DefinitionId -ne 'NSP-BASE-GEO-01') { return }
+        foreach ($homeEntry in $homes) {
+            if (-not @($homeEntry.Ids | Where-Object { $_ -in $excluded }).Count) { continue }
+            $record = $ownership[$homeEntry.PolicyId]
+            $live = if ($record) { Get-LivePolicy $record.ObjectId } else { $null }
+            $included = @(Get-Value (Get-Value (Get-Value $live 'conditions') 'users') 'includeGroups')
+            if (-not $live -or (Get-Value $live 'state') -ne 'enabled' -or (Get-PolicyHash $live) -ne $record.AppliedHash -or
+                (@($included | Sort-Object) -join ',') -ne (@($homeEntry.Ids | Sort-Object) -join ',')) {
+                throw 'A home policy is no longer enforced for its bound groups. Nothing was written; refresh the inventory and re-plan.'
+            }
+        }
+    }
+
     $desiredName = Get-Value $Item.DesiredBody 'displayName'
     $desiredState = Get-Value $Item.DesiredBody 'state'
     $isPolicy = $Item.Kind -eq 'Policy'
@@ -202,6 +246,7 @@ function Invoke-NSPConditionalAccessRunStage {
             }
         }
         'CreatePolicy' {
+            Assert-GeographicExemptionsProtected
             if ($Item.ObjectId) { return "Not created again; using $($Item.ObjectId)." }
             # Re-check here too: after an interruption, VerifyTarget may already be marked done.
             $same = @(Find-PolicyByName $desiredName)
@@ -217,6 +262,7 @@ function Invoke-NSPConditionalAccessRunStage {
             return "Created $($Item.ObjectId) in state $(Get-Value $Item.DesiredBody 'state')."
         }
         'PatchPolicy' {
+            Assert-GeographicExemptionsProtected
             Add-ItemValue ObjectId $Item.LiveObjectId
             if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Skipped: already applied.' }
             Invoke-NSPGraphRequest -Method PATCH -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" -Body (Get-WriteBody -ForPatch) | Out-Null
@@ -276,6 +322,10 @@ function Invoke-NSPConditionalAccessRunStage {
             return "Live policy is unchanged and $state."
         }
         'PatchState' {
+            if (($Item.DefinitionId -eq 'NSP-BASE-GEO-01' -or $Item.DefinitionId -like 'NSP-HOME-GEO-*') -and $desiredState -eq 'enabled') {
+                Assert-GeographicExemptionsProtected -Body (Get-LivePolicy $Item.LiveObjectId)
+            }
+            if ($desiredState -ne 'enabled') { Assert-HomePolicyCanStop }
             if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Skipped: already applied.' }
             Invoke-NSPGraphRequest -Method PATCH -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" -Body @{ state = $desiredState } | Out-Null
             return "Set $($Item.LiveObjectId) to $desiredState."
@@ -419,7 +469,10 @@ function Invoke-NSPConditionalAccessRunStage {
             # The safety order, re-checked at run time: no other policy may still exclude the
             # travel group, or deleting its travel policy would leave travelers unrestricted.
             $travelKey = Get-Value $Item.DesiredBody 'travelKey'
-            $entry = @(Get-NSPConditionalAccessTravelEntry -TenantProfile (Get-Content -LiteralPath $Run.ProfilePath -Raw | ConvertFrom-Json) | Where-Object Key -eq $travelKey)[0]
+            $tenantProfileData = Get-Content -LiteralPath $Run.ProfilePath -Raw | ConvertFrom-Json
+            $homeKey = Get-Value $Item.DesiredBody 'homeKey'
+            $entry = if ($homeKey) { @(Get-NSPConditionalAccessHomeCountryEntry $tenantProfileData | Where-Object Key -eq $homeKey)[0] }
+                else { @(Get-NSPConditionalAccessTravelEntry $tenantProfileData | Where-Object Key -eq $travelKey)[0] }
             $groupIds = if ($entry) { @($entry.Ids) } else { @() }
             $blocking = @(Invoke-NSPGraphCollection -Uri 'identity/conditionalAccess/policies' | Where-Object {
                     (Get-Value $_ 'id') -ne $Item.LiveObjectId -and
@@ -434,6 +487,7 @@ function Invoke-NSPConditionalAccessRunStage {
             return 'No other policy excludes the travel group; the travel policy is unchanged.'
         }
         'DeletePolicy' {
+            Assert-HomePolicyCanStop
             if (-not $Item.LiveObjectId -or ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied)) { return 'Nothing to delete.' }
             try { Invoke-NSPGraphRequest -Method DELETE -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" | Out-Null }
             catch { if (-not (Test-NotFound $_)) { throw } }
@@ -441,7 +495,9 @@ function Invoke-NSPConditionalAccessRunStage {
         }
         'ForgetTravel' {
             $travelKey = Get-Value $Item.DesiredBody 'travelKey'
-            Remove-NSPConditionalAccessTravelRecord -TenantId $Run.TenantId -ProfilePath $Run.ProfilePath -DefinitionId $Item.DefinitionId -TravelKey $travelKey -ConfigRoot $ConfigRoot -Confirm:$false
+            $homeKey = Get-Value $Item.DesiredBody 'homeKey'
+            Remove-NSPConditionalAccessTravelRecord -TenantId $Run.TenantId -ProfilePath $Run.ProfilePath -DefinitionId $Item.DefinitionId -TravelKey $travelKey -HomeKey $homeKey -ConfigRoot $ConfigRoot -Confirm:$false
+            if ($homeKey) { return "Removed home country entry '$homeKey'; existing groups and memberships were kept." }
             if (-not $travelKey) { return "Removed the ownership record for $($Item.DefinitionId)." }
             Add-ItemValue Notes @(@($Item.Notes) + "Delete the travel group for '$travelKey' when it is no longer needed (on-premises too, in a hybrid tenant).")
             return "Removed travel entry '$travelKey' and its ownership record."

@@ -14,17 +14,25 @@ function Add-NSPConditionalAccessTravel {
         allowing every listed country (layovers included). Trip numbers are never reused. After
         the end date, the plan retires the trip.
 
+        -AllowanceName with -Country creates one standing multi-country allowance, with a single
+        group and NSP-TRAVEL-SET-NN policy. Include every needed home and destination country;
+        separate travel groups intersect. A trip already supports several countries with an end date.
+        With permanent home groups configured, new travel policies start report-only even when
+        the default baseline is On. Promote them, then update the home and baseline exclusions.
+
         -SessionHours sets how often travelers sign in again (NSP-TRAVEL-SESSION-01). Left unset,
         it follows the module's default: 72 hours, sent to Graph as 3 days.
 
         A travel group is excluded from NSP-BASE-GEO-01 only while its travel policy is On. When
-        NSP-BASE-GEO-01 is On, the travel policies are created On and the exclusion follows in the
+        NSP-BASE-GEO-01 is On and no permanent home groups are configured, travel policies are created On and the exclusion follows in the
         same run, so the traveler can sign in abroad as soon as it finishes. Keep each traveler in
         one travel group at a time: travel policies are separate blocks and stack.
     .EXAMPLE
         Add-NSPConditionalAccessTravel -TenantProfile $profilePath -Country 'CA'
     .EXAMPLE
         Add-NSPConditionalAccessTravel -TenantProfile $profilePath -TripName 'Sales Tokyo' -Country 'FR', 'JP' -EndDate '2026-10-30'
+    .EXAMPLE
+        Add-NSPConditionalAccessTravel -TenantProfile $profilePath -AllowanceName 'Pacific travel' -Country US,JP,CA
     #>
     [CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Country')]
     param(
@@ -32,6 +40,7 @@ function Add-NSPConditionalAccessTravel {
         [Parameter(Mandatory)][ValidatePattern('^[A-Za-z]{2}$')][string[]]$Country,
         [Parameter(Mandatory, ParameterSetName = 'Trip')][ValidateNotNullOrEmpty()][string]$TripName,
         [Parameter(Mandatory, ParameterSetName = 'Trip')][datetime]$EndDate,
+        [Parameter(Mandatory, ParameterSetName = 'Allowance')][ValidateNotNullOrEmpty()][string]$AllowanceName,
         [ValidateRange(1, 720)][int]$SessionHours
     )
 
@@ -56,6 +65,18 @@ function Add-NSPConditionalAccessTravel {
                     Kind = 'Trip'; Name = $TripName; Countries = $stops; EndDate = $EndDate.ToString('yyyy-MM-dd')
                     Ids = @(); Labels = @(); Missing = $true; DefaultName = 'Group-Travel-Trip-{0:D2}' -f $number; CreatedAtUtc = $now
                 } }
+        } elseif ($PSCmdlet.ParameterSetName -eq 'Allowance') {
+            $stops = @($countries | Where-Object { $_ -ne $homeCountry })
+            if (-not $stops.Count) { throw 'An allowance needs at least one country other than the default home country.' }
+            $number = [int]$content.Travel.NextAllowanceNumber
+            if ($number -lt 1) { $number = 1 }
+            if ($number -gt 99) { throw 'Standing allowance numbers are exhausted.' }
+            $key = 'SET-{0:D2}' -f $number
+            $content.Travel | Add-Member -NotePropertyName NextAllowanceNumber -NotePropertyValue ($number + 1) -Force
+            [pscustomobject]@{ Key = $key; Entry = [pscustomobject][ordered]@{
+                Kind = 'Allowance'; Name = $AllowanceName; Countries = $stops
+                Ids = @(); Labels = @(); Missing = $true; DefaultName = "Group-Travel-$key"; CreatedAtUtc = $now
+            } }
         } else {
             foreach ($iso in $countries) {
                 if ($iso -eq $homeCountry) { throw "$iso is the home country; it needs no travel entry." }

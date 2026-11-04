@@ -133,6 +133,15 @@ Every command has help: `Get-Help <command> -Full`.
 | [PLAN.md](PLAN.md) | Design, every settled decision, rules per area, live-validation status, open items. |
 | [CHANGELOG.md](CHANGELOG.md) | What changed. |
 
+## Multiple home countries
+
+The default home country still applies to ordinary users. Optional permanent home groups can have
+their own set, such as US + Japan for Japan-based users. Use the dashboard's **Set home countries
+for a group** task. A separate combined travel allowance or trip can permit US + Japan + Canada
+without conflicting country policies. New home policies start report-only; existing profiles keep
+their behavior. See [the home-country runbook](docs/Operations.md#permanent-home-countries-for-a-group)
+for the promotion, baseline handoff and retirement order.
+
 ## Local state
 
 These contain client identifiers and must never be committed. They sit under one root: the

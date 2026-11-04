@@ -546,3 +546,58 @@ again that no policy uses the location before deleting it.
 | `CoverageHeld` | Read the plan's `Held` reasons: an unreadable group, a missing `_azure` companion, or too many adds. |
 | Impact `Available: False` | No Entra ID P1, or the account lacks a reports-reading role. Promotion still works; it warns. |
 | A scheduled run `Failed`, "not the coverage app" | The certificate thumbprint in the record doesn't match the store, or the task runs as an account without access to the certificate. Re-run `Register-NSPConditionalAccessCoverageApp -Execute` as that account's store owner. |
+
+## Permanent home countries for a group
+
+The default `HomeCountry` continues to govern everyone else. Use **Set home countries for a group**
+on the dashboard to pick existing security groups and their complete home country set. A synced
+group and its cloud companion can share one entry. Group creation and membership remain with
+the operator; setting this entry changes only the ignored tenant profile.
+
+```powershell
+Set-NSPConditionalAccessHomeCountryGroup -TenantProfile $profilePath -Key '01' -Name 'Japan-based users' -Country US,JP -GroupId $homeGroupIds
+Get-NSPConditionalAccessHomeCountryGroup -TenantProfile $profilePath
+```
+
+1. Deploy the generated `NSP-HOME-GEO-01` policy, initially report-only, and any missing country locations.
+2. Review impact and promote that home policy with the usual promotion plan.
+3. Re-inventory and deploy the baseline update. Only now does it exclude those groups from the default home restriction.
+
+The home policy itself adds no travel MFA/session requirement; other applicable policies still apply.
+Keep each person in one home entry. Use separate directory groups for home and travel. Separate home block policies intersect their country sets.
+Countries on an existing entry can be updated through the same command, preserving its bound groups.
+Binding different groups requires retiring the entry first, so old baseline exemptions cannot be stranded.
+Rebuilding a profile preserves these entries. Nothing automatically converts an existing Japan travel entry.
+
+For travelers who need the US, Japan and Canada, use **one** allowance or dated trip:
+
+```powershell
+Add-NSPConditionalAccessTravel -TenantProfile $profilePath -AllowanceName 'Pacific travel' -Country US,JP,CA
+# Or a dated trip:
+Add-NSPConditionalAccessTravel -TenantProfile $profilePath -TripName 'Pacific trip' -Country US,JP,CA -EndDate (Get-Date).AddDays(14)
+```
+
+List every home and destination country they need. The default home country is included automatically,
+as before; other groups' home countries are not automatically granted to all travelers. A named
+allowance generates `NSP-TRAVEL-SET-NN` and has no end date. Dated trips still expire into reviewed
+retirement. With permanent home entries configured, new travel policies start report-only even if
+the baseline is On. Promote travel, then deploy the home and baseline updates so enforced travel
+takes over. Keep the person in their permanent home group and only one travel entry. Remove them
+from old country travel groups when moving to a combined allowance: adding another policy never
+cancels the old block. Review membership changes separately; these commands do not move users.
+
+On travel retirement, deploy the home and baseline updates first; the next plan can delete travel.
+To retire a permanent home group:
+
+```powershell
+Remove-NSPConditionalAccessHomeCountryGroup -TenantProfile $profilePath -Key '01'
+```
+
+Apply the baseline update first and re-plan to retire its home policy. Groups and memberships remain.
+The run refuses to disable or delete a home policy while any other policy still excludes its groups.
+It also rechecks an owned home's state, target groups and last applied content before writing a
+baseline exemption. Undo of a created home policy is subject to that same protection check; restore
+the baseline first. Retired policies retain the existing `NotUndoable` limitation recorded in undo plans.
+
+Existing profiles without `HomeCountryGroups` retain the original single-home and immediate travel
+workflow. This source change does not upgrade installed copies, migrate tenant data or change policies.

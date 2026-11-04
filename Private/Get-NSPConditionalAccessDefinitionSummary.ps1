@@ -40,6 +40,11 @@ function Get-NSPConditionalAccessDefinitionSummary {
                 $label = if ($bound) { " ($(@($bound) -join ', '))" } else { '' }
                 "group $name$label"
             }
+            'HomeGroups' { 'home groups whose geographic policy is On' }
+            'HomeGroup' {
+                $entry = Get-Value (Get-Value $boundProfile 'HomeCountryGroups') $name
+                "home group $(Get-Value $entry 'Name')"
+            }
             'TravelGroups' { if ($name -eq 'Enforced') { 'travel groups whose travel policy is On' } else { 'every active travel group' } }
             'TravelGroup' {
                 $entry = Get-Value (Get-Value (Get-Value $boundProfile 'Travel') 'Entries') $name

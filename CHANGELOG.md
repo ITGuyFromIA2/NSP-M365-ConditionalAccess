@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.1.2 (unreleased)
+## 0.1.2 (2026-11-05)
 
 - Optional permanent home country sets for existing groups, with report-only deployment, promotion, baseline handoff and reviewed retirement. The default home country remains unchanged for other users.
 - Named standing travel allowances combine several destinations in one group and block policy. Existing country entries and dated trips retain their behavior.
 - Home policies yield to enforced travel policies, then resume when travel retires. With home groups configured, new travel starts report-only to avoid unexpectedly narrowing a resident's home access.
 - Execution rechecks home protection before a baseline exemption and refuses to disable or delete a home policy while another policy still exempts its groups.
+
+- Validation: 353 offline tests passed on Windows PowerShell 5.1 and PowerShell 7. Live validation of home groups, combined allowances, handoff and retirement remains pending; supervise first use.
 
 ## 0.1.1 (2026-11-03)
 

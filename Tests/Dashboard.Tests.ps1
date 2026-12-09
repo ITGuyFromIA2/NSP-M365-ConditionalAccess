@@ -200,6 +200,45 @@ Describe 'Start-NSPConditionalAccess' {
         Should -Invoke New-NSPConditionalAccessTenantProfile -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Interactive -and $Inventory -like '*20261001-000000.json' }
     }
 
+    It 'signs in as the tool''s app from N when the app is already registered (seen live)' {
+        $config = Initialize-ConfigRoot -NoTenant
+        $root = $config.Root
+        $tenantId = $script:tenantId
+        $domain = $script:inventory.TenantDomain
+        $record = Join-Path $root "Config\Local\AppRegistrations\$tenantId.json"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $record) -Force | Out-Null
+        @{ TenantId = $tenantId; TenantDomain = $domain; ClientId = 'client-1' } | ConvertTo-Json | Set-Content $record
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Register-NSPConditionalAccessAppRegistration {
+            [pscustomobject]@{ Status = 'AlreadyRegistered'; TenantId = $tenantId; TenantDomain = $domain; AppName = 'x'; ClientId = 'client-1'; Actions = @(); Message = '' }
+        } -ModuleName NSP.M365.ConditionalAccess
+        Mock Connect-NSPConditionalAccessGraph { } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessInventory { [pscustomobject]@{ Policies = @(); NamedLocations = @() } } -ModuleName NSP.M365.ConditionalAccess
+        Use-ToolSession
+        Use-Answers @('<new>', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Should -Invoke Connect-NSPConditionalAccessGraph -Times 1 -Exactly -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $Tenant -eq $tenantId }
+        Should -Invoke Get-NSPConditionalAccessInventory -Times 1 -ModuleName NSP.M365.ConditionalAccess
+    }
+
+    It 'tries the sign-in once more when a new app is not ready, and says what to do next if it still fails' {
+        $config = Initialize-ConfigRoot -NoTenant
+        $tenantId = $script:tenantId
+        $domain = $script:inventory.TenantDomain
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Start-Sleep { } -ModuleName NSP.M365.ConditionalAccess
+        Mock Register-NSPConditionalAccessAppRegistration {
+            [pscustomobject]@{ Status = $(if ($Execute) { 'Registered' } else { 'PlanOnly' }); TenantId = $tenantId; TenantDomain = $domain; AppName = 'x'; ClientId = 'client-1'; Actions = @('CreateApp'); Message = '' }
+        } -ModuleName NSP.M365.ConditionalAccess
+        Mock Connect-NSPConditionalAccessGraph { throw 'AADSTS700016: Application not found in the directory.' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessInventory { throw 'should not inventory without the tool''s app' } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('<new>', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Should -Invoke Connect-NSPConditionalAccessGraph -Times 2 -Exactly -ModuleName NSP.M365.ConditionalAccess
+        Get-Screen | Should -Match 'trying once more'
+        Get-Screen | Should -Match 'Next: press C'
+    }
+
     It 'offers sign-in first in Connection for a registered tenant, and signs in again after a repair' {
         $config = Initialize-ConfigRoot
         $tenantId = $script:tenantId
@@ -317,19 +356,35 @@ Describe 'Change who a policy applies to' {
 }
 
 Describe 'Bulk add task' {
-    BeforeEach { Use-Output }
-
-    It 'adds everyone in no MFA group to EnableMFA, limited to the email domains chosen' {
-        $config = Initialize-ConfigRoot
+    BeforeEach {
+        Use-Output
         $tenantId = $script:tenantId
         Mock Get-NSPConditionalAccessCoverage {
+            $target = { param($id, $name) [pscustomobject]@{ TargetGroup = [pscustomobject]@{ Id = $id; DisplayName = $name }; TargetProblem = $null; OnPremTargetGroup = [pscustomobject]@{ Identity = "S-$name"; Name = $name } } }
             [pscustomobject]@{
                 TenantId = $tenantId; TenantDomain = 'contoso.example'; CapturedAtUtc = (Get-Date).ToString('o'); TargetSlot = $TargetSlot
-                Settings = [pscustomobject]@{ MaxAdds = 2; MaxAddsPercent = 10 }; ActiveDirectory = $null
+                Settings = [pscustomobject]@{ MaxAdds = 2; MaxAddsPercent = 10 }; Notes = @()
+                ActiveDirectory = [pscustomobject]@{
+                    Evaluated = $true; Errors = @(); UsersEvaluated = 3; TargetGroup = [pscustomobject]@{ Identity = 'S-1001'; Name = 'Group-EnableO365MFA' }
+                    Targets = [pscustomobject]@{
+                        EnableMFA = [pscustomobject]@{ Identity = 'S-1001'; Name = 'Group-EnableO365MFA' }
+                        RestrictExternal = [pscustomobject]@{ Identity = 'S-1002'; Name = 'Group-RestrictExternalAccess' }
+                        MFACatchAll = [pscustomobject]@{ Identity = 'S-1003'; Name = 'Group-MFACatchAll' }
+                    }
+                    Uncovered = @(
+                        [pscustomobject]@{ ObjectGuid = 'g-dee'; SamAccountName = 'dee'; UserPrincipalName = 'dee@contoso.example'; DisplayName = 'Dee'; InEntra = $true }
+                        [pscustomobject]@{ ObjectGuid = 'g-kiosk'; SamAccountName = 'kiosk01'; UserPrincipalName = $null; DisplayName = 'Kiosk'; InEntra = $false }
+                    )
+                }
                 Cloud = [pscustomobject]@{
                     Evaluated = $true; Errors = @(); UsersEvaluated = 40; TargetProblem = $null; CoverageGroupIds = @('g1')
                     TargetGroup = [pscustomobject]@{ Id = 'g-mfa-az'; DisplayName = 'Group-EnableO365MFA_azure' }
                     OnPremTargetGroup = $null; SyncedUncovered = @()
+                    Targets = [pscustomobject]@{
+                        EnableMFA = & $target 'g-mfa-az' 'Group-EnableO365MFA_azure'
+                        RestrictExternal = & $target 'g-res-az' 'Group-RestrictExternalAccess_azure'
+                        MFACatchAll = & $target 'g-catch-az' 'Group-MFACatchAll_azure'
+                    }
                     Admins = @([pscustomobject]@{ Id = 'u9'; UserPrincipalName = 'it-admin@contoso.example'; DisplayName = 'IT Admin'; Roles = @('GlobalAdministrator') })
                     Uncovered = @(
                         [pscustomobject]@{ Id = 'u1'; UserPrincipalName = 'ana@acquired.example'; DisplayName = 'Ana' }
@@ -339,34 +394,97 @@ Describe 'Bulk add task' {
                 }
             }
         } -ModuleName NSP.M365.ConditionalAccess
-        $script:typed = [System.Collections.Generic.Queue[string]]::new(); '1', '' | ForEach-Object { $script:typed.Enqueue($_) }
+        Mock Read-NSPConfirm { $Prompt -notlike 'Create it first*' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Invoke-NSPConditionalAccessDashboardRun { $script:ranPlan = $PlanPath; $script:ranConfirmed = [bool]$Confirmed; $true } -ModuleName NSP.M365.ConditionalAccess
+        Mock Test-NSPConditionalAccessAdModule { $false } -ModuleName NSP.M365.ConditionalAccess
+    }
+
+    It 'lists users by sign-in name with where they live, and sends each picked batch to its own group in one run' {
+        $config = Initialize-ConfigRoot
+        # Sorted list: 1 ana, 2 ben, 3 cy, 4 dee, 5 kiosk01. Batch one: ana and ben (ben picked,
+        # unpicked, picked again) to EnableMFA. Batch two, from the three left: cy (now 1) to RestrictExternal.
+        $script:typed = [System.Collections.Generic.Queue[string]]::new(); '1', '2', '2', '2', 'x', '', '1', '' | ForEach-Object { $script:typed.Enqueue($_) }
         Mock Read-NSPConditionalAccessText { if ($script:typed.Count) { $script:typed.Dequeue() } else { '' } } -ModuleName NSP.M365.ConditionalAccess
-        Mock Invoke-NSPConditionalAccessPlanReview { $script:reviewed = @($Focus); 0 } -ModuleName NSP.M365.ConditionalAccess
-        Use-Answers @('BulkAdd', 'EnableMFA', $null)
+        Mock Read-NSPConfirm { if ($Prompt -like 'Pick some of them*') { $script:morePrompts++; $script:morePrompts -eq 1 } else { $Prompt -notlike 'Create it first*' } } -ModuleName NSP.M365.ConditionalAccess
+        $script:morePrompts = 0
+        Use-Answers @('BulkAdd', 'EnableMFA', 'RestrictExternal', $null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
 
-        Should -Invoke Get-NSPConditionalAccessCoverage -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $TargetSlot -eq 'EnableMFA' }
-        $script:reviewed | Should -Be @('cloud:ana@acquired.example', 'cloud:ben@acquired.example') -Because 'only the chosen domain is reviewed'
-        Get-Screen | Should -Match 'acquired\.example\s+2 user\(s\)'
-        Get-Screen | Should -Not -Match 'Held:' -Because 'a bulk add lifts the size rail (3 adds over a cap of 2)'
-        Get-Screen | Should -Match '1 cloud-only admin\(s\) left out: their admin role is covered by NSP-ADMIN-MFA-01'
-        Get-Screen | Should -Match 'it-admin@contoso\.example  \(GlobalAdministrator\)'
+        $screen = Get-Screen
+        $screen | Should -Match 'ana@acquired\.example\s+cloud-only\s+Ana'
+        $screen | Should -Match 'dee@contoso\.example\s+synced\s+Dee'
+        $screen | Should -Match 'kiosk01 \(no sign-in name\)\s+AD only\s+Kiosk\s+- no UPN in AD'
+        $screen | Should -Match "'x' is not a number"
+        $screen | Should -Not -Match 'by email domain'
+        $screen | Should -Match '1 cloud-only admin\(s\) left out'
+        $screen | Should -Match 'Next: "Find users without MFA coverage"'
+
+        $script:ranConfirmed | Should -BeTrue -Because 'the one confirmation was the task''s own'
+        $plan = Get-Content -LiteralPath $script:ranPlan -Raw | ConvertFrom-Json
+        @($plan.Items | ForEach-Object { "$($_.ItemId)=$($_.DesiredBody.groupName)/$($_.Decision)" } | Sort-Object) | Should -Be @(
+            'cloud:ana@acquired.example=Group-EnableO365MFA_azure/Approved'
+            'cloud:ben@acquired.example=Group-EnableO365MFA_azure/Approved'
+            'cloud:cy@contoso.example=Group-RestrictExternalAccess_azure/Approved')
+        @($plan.Held).Count | Should -Be 0 -Because 'picked users lift the size rail (3 adds over a cap of 2)'
+    }
+
+    It 'adds AD users to the on-premises group of the chosen slot, and changes nothing when nothing is picked' {
+        $config = Initialize-ConfigRoot
+        $script:typed = [System.Collections.Generic.Queue[string]]::new(); '4', '5', '' | ForEach-Object { $script:typed.Enqueue($_) }
+        Mock Read-NSPConditionalAccessText { if ($script:typed.Count) { $script:typed.Dequeue() } else { '' } } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('BulkAdd', 'MFACatchAll', $null)
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        Get-Screen | Should -Match 'Next: run the Add-<group>-Members\.ps1 script'
+        $plan = Get-Content -LiteralPath $script:ranPlan -Raw | ConvertFrom-Json
+        @($plan.Items | ForEach-Object { "$($_.ItemId)=$($_.Action)/$($_.DesiredBody.groupIdentity)" } | Sort-Object) | Should -Be @(
+            'onprem:dee=AddOnPremMember/S-1003', 'onprem:kiosk01=AddOnPremMember/S-1003')
+
+        $script:ranPlan = $null
+        Use-Answers @('BulkAdd', $null)
+        Mock Read-NSPConditionalAccessText { '' } -ModuleName NSP.M365.ConditionalAccess
+        Start-NSPConditionalAccess -ConfigRoot $config.Root
+        $script:ranPlan | Should -BeNullOrEmpty
+        Get-Screen | Should -Match 'Nothing picked; nothing changes'
     }
 }
 
 Describe 'Bulk add to the exempt group' {
     BeforeEach { Use-Output }
 
-    It 'creates the exempt group first when the tenant has none, through a reviewed plan' {
+    It 'offers to create the exempt group before listing anyone, and goes on without it when it is not created' {
         $config = Initialize-ConfigRoot
+        $tenantId = $script:tenantId
         Mock Read-NSPConditionalAccessText { '' } -ModuleName NSP.M365.ConditionalAccess
+        Mock Read-NSPConfirm { $true } -ModuleName NSP.M365.ConditionalAccess
         Mock Invoke-NSPConditionalAccessGuidedDeployment { } -ModuleName NSP.M365.ConditionalAccess
-        Mock Get-NSPConditionalAccessCoverage { throw 'not reached' } -ModuleName NSP.M365.ConditionalAccess
-        Use-Answers @('BulkAdd', 'MFAExempt', $null)
+        Mock Get-NSPConditionalAccessCoverage {
+            [pscustomobject]@{ TenantId = $tenantId; TenantDomain = 'contoso.example'; Notes = @(); ActiveDirectory = $null
+                Cloud = [pscustomobject]@{ Evaluated = $true; Errors = @(); UsersEvaluated = 4; Uncovered = @(); SyncedUncovered = @(); Admins = @(); Targets = $null } }
+        } -ModuleName NSP.M365.ConditionalAccess
+        Use-Answers @('BulkAdd', $null)
         Start-NSPConditionalAccess -ConfigRoot $config.Root
         Should -Invoke Invoke-NSPConditionalAccessGuidedDeployment -Times 1 -ModuleName NSP.M365.ConditionalAccess -ParameterFilter { $PlanArguments.GroupSlot -eq 'MFAExempt' }
-        Get-Screen | Should -Match 'The exempt group was not created, so the bulk add stops here'
-        Should -Invoke Get-NSPConditionalAccessCoverage -Times 0 -ModuleName NSP.M365.ConditionalAccess
+        Get-Screen | Should -Match 'MFAExempt is left out of this task'
+        Get-Screen | Should -Match 'Everyone is already in an MFA group'
+    }
+}
+
+Describe 'Picking from a list' {
+    BeforeEach { Use-Output }
+
+    It 'picks one number at a time, toggles, marks all suggested with A, clears with N, and ends on Enter' {
+        $rows = @(
+            [pscustomobject]@{ Value = 'a'; Text = 'Alpha'; Suggested = $true }
+            [pscustomobject]@{ Value = 'b'; Text = 'Bravo'; Suggested = $false }
+            [pscustomobject]@{ Value = 'c'; Text = 'Charlie'; Suggested = $true }
+        )
+        $script:typed = [System.Collections.Generic.Queue[string]]::new(); 'N', '2', 'A', '1', '9', '1,2', '' | ForEach-Object { $script:typed.Enqueue($_) }
+        Mock Read-NSPConditionalAccessText { if ($script:typed.Count) { $script:typed.Dequeue() } else { '' } } -ModuleName NSP.M365.ConditionalAccess
+        Mock Clear-NSPConsole { } -ModuleName NSP.M365.ConditionalAccess
+        $picked = @(InModuleScope NSP.M365.ConditionalAccess -Parameters @{ Rows = $rows } { param($Rows) Read-NSPConditionalAccessPick -Rows $Rows -Title 'Test' })
+        $picked | Should -Be @('b', 'c') -Because 'B picked, A adds the suggested A and C, then 1 unpicks Alpha'
+        Get-Screen | Should -Match "'9' is not a number from 1 to 3"
+        Get-Screen | Should -Match "'1,2' is not a number from 1 to 3\. One number at a time\."
     }
 }
 

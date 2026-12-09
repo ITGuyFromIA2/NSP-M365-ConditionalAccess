@@ -327,8 +327,34 @@ function Invoke-NSPConditionalAccessRunStage {
             }
             if ($desiredState -ne 'enabled') { Assert-HomePolicyCanStop }
             if ($Item.PSObject.Properties['AlreadyApplied'] -and $Item.AlreadyApplied) { return 'Skipped: already applied.' }
-            Invoke-NSPGraphRequest -Method PATCH -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" -Body @{ state = $desiredState } | Out-Null
-            return "Set $($Item.LiveObjectId) to $desiredState."
+            # Turning Security Defaults off takes a while to reach the Conditional Access service:
+            # the read-back already says off, but enabling a policy is still refused. Wait and retry
+            # on that one error only.
+            $delays = @(15, 30, 60, 60, 120, 120)
+            if ($null -ne $script:SecurityDefaultsRetryDelaySeconds) { $delays = @($script:SecurityDefaultsRetryDelaySeconds) }
+            $attempt = 0
+            while ($true) {
+                try {
+                    Invoke-NSPGraphRequest -Method PATCH -Uri "identity/conditionalAccess/policies/$($Item.LiveObjectId)" -Body @{ state = $desiredState } | Out-Null
+                    break
+                } catch {
+                    $graphMessage = Get-NSPConditionalAccessGraphErrorMessage $_
+                    if ($desiredState -ne 'enabled' -or $graphMessage -notmatch 'Security Defaults is enabled') { throw $graphMessage }
+                    if ($attempt -ge $delays.Count) {
+                        $turnedOff = @($Run.Items | Where-Object { $_.Action -eq 'DisableSecurityDefaults' -and $_.Result -eq 'Succeeded' }).Count
+                        $enforced = @($Run.Items | Where-Object { $_.Action -eq 'PromoteState' -and $_.Result -eq 'Succeeded' -and $_.ItemId -ne $Item.ItemId }).Count
+                        $leftWith = if ($turnedOff -and -not $enforced) {
+                            ' This run turned Security Defaults off and has not enforced any policy yet, so the tenant currently has neither protection.'
+                        } elseif ($turnedOff) { ' This run turned Security Defaults off; only the policies it already promoted are enforced.' } else { '' }
+                        $minutes = [math]::Ceiling(($delays | Measure-Object -Sum).Sum / 60)
+                        throw "Graph still refuses to turn the policy on: '$graphMessage' (retried $attempt times over about $minutes minutes).$leftWith Resume this run in a few minutes; it continues from this policy. To go back instead, undo this run, which turns Security Defaults back on."
+                    }
+                    Write-NSPConditionalAccessProgress -Activity Run -Status "$($Item.ItemId): Security Defaults is still reaching the Conditional Access service; waiting $($delays[$attempt]) s before retry $($attempt + 1) of $($delays.Count)"
+                    Start-Sleep -Seconds $delays[$attempt]
+                    $attempt++
+                }
+            }
+            return "Set $($Item.LiveObjectId) to $desiredState$(if ($attempt) { " after $attempt retr$(if ($attempt -eq 1) { 'y' } else { 'ies' }) while Security Defaults reached the Conditional Access service" })."
         }
         'ConfirmState' {
             # Same propagation lag as ConfirmApplied: re-read before concluding.

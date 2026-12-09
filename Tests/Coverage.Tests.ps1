@@ -142,6 +142,7 @@ Describe 'Get-NSPConditionalAccessCoverage' {
     BeforeEach {
         Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
         Mock Get-NSPConditionalAccessAdCoverageData { Get-AdData } -ModuleName NSP.M365.ConditionalAccess
+        Mock Test-NSPConditionalAccessAdModule { $true } -ModuleName NSP.M365.ConditionalAccess
         $script:directory = Get-FakeDirectory
         $script:profilePath = Get-TestProfilePath (Join-Path $TestDrive ([guid]::NewGuid()))
     }
@@ -210,15 +211,51 @@ Describe 'Get-NSPConditionalAccessCoverage' {
         $ad.Evaluated | Should -BeFalse
         $ad.Errors | Should -Match 'not available'
     }
+
+    It 'falls back to the Entra view in a hybrid tenant when this host has no ActiveDirectory module (seen live)' {
+        # Live: the dashboard ran both sides on a tech PC without RSAT, so the AD side failed and
+        # held the whole plan, cloud users included.
+        Mock Test-NSPConditionalAccessAdModule { $false } -ModuleName NSP.M365.ConditionalAccess
+        Mock Get-NSPConditionalAccessAdCoverageData { throw 'The ActiveDirectory module is not available on this host.' } -ModuleName NSP.M365.ConditionalAccess
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath
+        @($coverage.Sides) | Should -Be @('Cloud')
+        $coverage.ActiveDirectory | Should -BeNullOrEmpty
+        ($coverage.Notes -join ' ') | Should -Match 'not synced to Entra were not checked'
+        Should -Invoke Get-NSPConditionalAccessAdCoverageData -Times 0 -ModuleName NSP.M365.ConditionalAccess
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage
+        @($plan.Held).Count | Should -Be 0
+        @($plan.Items | ForEach-Object { "$($_.ItemId)=$($_.Action)/$($_.Decision)" }) | Should -Be @(
+            'cloud:cloud1@contoso.example=AddCloudMember/Pending', 'onprem:jsmith=AddOnPremMember/Pending')
+        ($plan.Notes -join ' ') | Should -Match 'domain controller'
+    }
+
+    It 'still runs a side that was asked for explicitly' {
+        Mock Test-NSPConditionalAccessAdModule { $false } -ModuleName NSP.M365.ConditionalAccess
+        $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud, ActiveDirectory
+        @($coverage.Sides) | Should -Be @('Cloud', 'ActiveDirectory')
+        @($coverage.Notes).Count | Should -Be 0
+    }
 }
 
 Describe 'New-NSPConditionalAccessCoveragePlan' {
     BeforeEach {
         Mock Assert-NSPConditionalAccessSession { [pscustomobject]@{ TenantId = $script:tenantId } } -ModuleName NSP.M365.ConditionalAccess
         Mock Get-NSPConditionalAccessAdCoverageData { Get-AdData } -ModuleName NSP.M365.ConditionalAccess
+        Mock Test-NSPConditionalAccessAdModule { $true } -ModuleName NSP.M365.ConditionalAccess
         $script:directory = Get-FakeDirectory
         $script:root = Join-Path $TestDrive ([guid]::NewGuid())
         $script:profilePath = Get-TestProfilePath $script:root
+    }
+
+    It 'shows held items as held, with the user and never a blank group name (seen live)' {
+        $path = Get-TestProfilePath (Join-Path $TestDrive ([guid]::NewGuid())) -NoCloudCatchAll
+        $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $path -Side Cloud)
+        @($plan.Held).Count | Should -BeGreaterThan 0
+        $cloud1 = @($plan.Items | Where-Object ItemId -eq 'cloud:cloud1@contoso.example')[0]
+        $cloud1.Action | Should -Be 'CoverageHeld'
+        $cloud1.Reason | Should -Match '^Held, not added: cloud1@contoso\.example'
+        $cloud1.DisplayName | Should -Match 'no cloud-only MFACatchAll group'
+        foreach ($item in $plan.Items) { "$($item.DisplayName) $($item.Reason)" | Should -Not -Match '-> \s*$|Adding to :' }
     }
 
     It 'proposes one pending add per user: cloud-only to the _azure group, AD users on-premises' {
@@ -305,7 +342,7 @@ Describe 'Running a coverage plan' {
         $script:root = Join-Path $TestDrive ([guid]::NewGuid())
         $script:profilePath = Get-TestProfilePath $script:root
         function Get-ApprovedCoverageRun {
-            $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -ConfigRoot $script:root) -Save -ConfigRoot $script:root
+            $plan = New-NSPConditionalAccessCoveragePlan -Coverage (Get-NSPConditionalAccessCoverage -TenantProfile $script:profilePath -Side Cloud, ActiveDirectory -ConfigRoot $script:root) -Save -ConfigRoot $script:root
             Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'cloud:*', 'onprem:*' -Decision Approve -Confirm:$false | Out-Null
             New-NSPConditionalAccessDeploymentRun -Plan $plan.Path -TenantProfile $script:profilePath -ConfigRoot $script:root
         }

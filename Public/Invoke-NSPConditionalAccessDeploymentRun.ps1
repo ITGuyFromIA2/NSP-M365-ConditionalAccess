@@ -94,12 +94,15 @@ function Invoke-NSPConditionalAccessDeploymentRun {
                 $stage.Status = 'Succeeded'; $stage.Message = $message; $stage.FinishedAtUtc = Get-Now
                 Save-Journal
             } catch {
-                $stage.Status = 'Failed'; $stage.Message = "$_"; $stage.FinishedAtUtc = Get-Now
+                # The message only: Graph failures otherwise carry the raw request and response headers.
+                $failure = Get-NSPConditionalAccessGraphErrorMessage $_
+                $stage.Status = 'Failed'; $stage.Message = $failure; $stage.FinishedAtUtc = Get-Now
                 $item.Result = 'Failed'
                 $journal.Status = 'Failed'
                 Save-Journal
                 Write-NSPConditionalAccessProgress -Activity Run -Completed
-                throw "Run stopped: $($item.ItemId) failed at $($stage.Name): $_ Fix the cause and run again to resume from this stage."
+                $next = if ($failure -match 'Resume this run') { '' } else { ' Fix the cause and run again to resume from this stage.' }
+                throw "Run stopped: $($item.ItemId) failed at $($stage.Name): $failure$next"
             }
         }
         if ($item.Result -notin 'Skipped', 'NeedsReview', 'OperatorActionRequired') { $item.Result = 'Succeeded' }

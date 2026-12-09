@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+Fixes from the first hybrid onboarding (2026-12-09). Each has an offline reproducer.
+
+- Promotion: right after Security Defaults is turned off, Graph can still refuse to enable a policy ("Security Defaults is enabled in the tenant") although it reads back off. Turning a policy on now waits and retries on that error only, with progress, for about seven minutes. If it still fails, the stop message says that the tenant has neither Security Defaults nor enforced policies (when that is so) and points to resume or undo.
+- Run failures show Graph's error message only, without the raw HTTP request and response headers, on screen and in the run journal.
+- Coverage and bulk add in a hybrid tenant on a computer without the ActiveDirectory module: the default is now the Entra view (synced users are added through a script for a domain controller) with a note that unsynced AD accounts were not checked, instead of a whole plan held by an AD side that could not run. An explicit `-Side` is unchanged.
+- A held coverage plan shows why it is held and lists its users as held, instead of "Adding to :" with a blank group and "Nothing here needs a decision".
+- Dashboard bulk add, reworked ("Add users to MFA groups", owner feedback): one list of users in no MFA group by sign-in name, each marked cloud-only, synced or AD only, with the reason for an AD account without a UPN. Pick users, then their group (EnableMFA, RestrictExternal, MFACatchAll, MFAExempt); repeat for another group or stop. Everything picked is shown once by group and runs after one confirmation. The grouping by e-mail domain is gone. The MFAExempt group (and its cloud twin) is offered before the list instead of in the middle of the task. Coverage results now list every slot's target groups, and AD users say whether they are also in Entra.
+- `New-NSPConditionalAccessCoveragePlan -TargetSlot` (send the adds to another slot's groups), `-Only` (plan only these users) and `-Assignment` (a group per batch, in one plan). `RestrictExternal` is now a coverage target.
+- Lists in the dashboard are picked one number at a time (a number again unpicks it, A marks all, N clears, Enter ends) instead of comma-separated numbers: Deploy, and the bulk add.
+- Dashboard runs ask once ("Run these against the tenant now?") and no longer ask again for each item. Command-line runs still confirm each item.
+- New tenant (N): an app that is already registered now signs in as the tool's app, so the tech no longer has to press C and sign in again. A sign-in that fails right after registration is tried once more after 30 seconds; if it still fails, the screen says what to do next and the setup stops before the inventory.
+
 ## 0.1.2 (2026-11-05)
 
 - Optional permanent home country sets for existing groups, with report-only deployment, promotion, baseline handoff and reviewed retirement. The default home country remains unchanged for other users.

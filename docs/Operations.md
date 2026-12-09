@@ -32,7 +32,7 @@ The dashboard (`.\Start-NSPConditionalAccess.ps1`) is the usual way in:
 | Update trusted locations | [Trusted locations](#trusted-locations) |
 | Protect MFA setup | [Security-info registration](#security-info-registration-tap) |
 | Find users without MFA coverage | [Coverage](#coverage-mfacatchall) |
-| Bulk-add users to an MFA group | [Bulk add to EnableMFA](#bulk-add-to-enablemfa-onboarding-acquisitions-new-sites) |
+| Add users to MFA groups | [Bulk add to EnableMFA](#bulk-add-to-enablemfa-onboarding-acquisitions-new-sites) |
 | Check tenant health | `Test-NSPConditionalAccessTenant`, with what to do for each finding |
 | Undo or resume a run | [Undo a run](#undo-a-run) |
 
@@ -418,32 +418,46 @@ Settings: `Set-NSPConditionalAccessCoverageSetting -TenantProfile $profilePath` 
 binds it, to the AD exempt group and its `_azure` cloud twin, or to one cloud group in a cloud-only
 company. Coverage counts its members as covered on both sides; on-premises, the `ExemptGroup`
 setting still applies. No policy uses the slot, so a missing exempt group isn't a preflight finding.
-It's created only when you bulk-add to it: the planner's `-GroupSlot MFAExempt` creates the group,
-or adds the cloud twin next to an AD group that has none.
+The dashboard's "Add users to MFA groups" task offers to create it (or its cloud twin) before it
+lists anyone; from the command line, the planner's `-GroupSlot MFAExempt` creates the group, or
+adds the cloud twin next to an AD group that has none.
 
 ### Bulk add to EnableMFA (onboarding, acquisitions, new sites)
 
-Run once when a tenant is first set up, and again whenever many people arrive at once. It puts
-everyone who is in no MFA group into **EnableMFA**, MFACatchAll, or **MFAExempt**. MFAExempt is for
-accounts that cannot do MFA, such as kiosks and scanners; pick those users one by one. The bulk
-add is interactive only: the scheduled job always targets MFACatchAll.
+Run once when a tenant is first set up, and again whenever people arrive (an acquisition, a new
+site, a few new hires). Users in no MFA group go to **EnableMFA**, **RestrictExternal**,
+**MFACatchAll** or **MFAExempt**. MFAExempt is for accounts that cannot do MFA, such as kiosks and
+scanners. The bulk add is interactive only: the scheduled job always targets MFACatchAll.
+
+- **Dashboard.** "Add users to MFA groups" lists every user in no MFA group by sign-in name, each
+  marked **cloud-only**, **synced**, or **AD only** (an AD account that is not an enabled Entra
+  user). An AD account without a UPN shows as `name (no sign-in name)`, with the reason. Pick users
+  one number at a time (a number again unpicks it; A marks all, N clears, Enter ends), then choose
+  their group. Then pick more users for another group, or stop. Any mix works: everyone to one
+  group, or a batch per group, down to one user at a time. Everything picked is shown once by
+  group and runs after one confirmation.
+- **Command line.** One group for everyone, or `-Assignment` for a group per batch:
 
 ```powershell
 $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $profilePath -TargetSlot EnableMFA -Save
 $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange -Save   # a bulk add is expected to be large
 Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'cloud:*@acquired.example', 'onprem:*' -Decision Approve
+
+# Several groups in one plan: slot -> the users' item IDs.
+$plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange -Save -Assignment @{
+    EnableMFA = 'cloud:ana@acquired.example', 'onprem:jsmith'
+    RestrictExternal = 'onprem:frontdesk'
+}
 ```
 
-- **Dashboard.** The "Bulk-add users to an MFA group" task asks which group, then shows the users
-  by email domain, so you can pick only the new company's domain. Then it reviews the chosen users,
-  with A to approve them all.
 - **Rails.** `-AllowLargeChange` lifts only the size rail. A group or user list that couldn't be
-  read still holds everything.
-- **Cloud-only users.** In a hybrid tenant, EnableMFA is usually an AD group with no cloud-only
-  companion. Cloud-only users can't go into it, so they're listed as `CoverageSkipped` with the
-  reason, and everyone else proceeds. Add them by hand, or to MFACatchAll.
-- **Office-only staff.** Skip anyone who belongs in RestrictExternal in the review, and add them
-  there instead.
+  read still holds everything; the dashboard stops before listing anyone and says what to fix.
+- **Cloud-only users.** In a hybrid tenant, a slot may be only an AD group with no cloud-only
+  companion. Cloud-only users can't go into it: the group choice warns, and they're listed as not
+  added, with the reason, while everyone else proceeds.
+- **No ActiveDirectory module.** On a computer without RSAT, a hybrid tenant is checked as Entra
+  sees it: synced users are added through a script to run on a domain controller, and AD accounts
+  that are not synced are not listed. Run it on a domain controller to see those too.
 
 ## Scheduled coverage
 

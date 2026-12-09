@@ -89,16 +89,34 @@ function Start-NSPConditionalAccess {
         # can consent); afterwards the session must be the tool's own app again.
         $planned = Invoke-Waiting -Status 'Checking the app registration: sign in as an administrator in the browser window, then wait while Graph is read.' -Work { Register-NSPConditionalAccessAppRegistration -ConfigRoot $ConfigRoot }
         $planned | Format-List Status, TenantDomain, AppName, ClientId, Actions, Message | Out-Host
+        # The session is still Microsoft Graph PowerShell's app. Sign in as the tool's app whenever
+        # the registration is usable: just made, or already in place (seen live: an already
+        # registered tenant left the tech to press C and sign in by hand).
+        $usable = $planned.Status -eq 'AlreadyRegistered'
         if ($planned.Status -eq 'PlanOnly' -and (Read-NSPConfirm -Prompt 'Apply these actions?')) {
             $done = Invoke-Waiting -Status 'Registering the tool''s app (writing the app registration and its consent through Graph).' -Work { Register-NSPConditionalAccessAppRegistration -TenantId $planned.TenantId -Execute -ConfigRoot $ConfigRoot }
             Write-NSPConsoleLine "  $($done.Status)." -Role Success
-            try {
-                Invoke-Waiting -Status 'Signing in again as the tool''s app: finish the sign-in in the browser window.' -Work { Connect-NSPConditionalAccessGraph -Tenant $planned.TenantId -ConfigRoot $ConfigRoot | Out-Null }
-                Write-NSPConsoleLine '  Signed in.' -Role Success
-                $session.InventoryWanted = $true
-            } catch { Write-NSPConsoleLine "  Sign-in as the tool's app did not complete: $_ Press C to sign in." -Role Warning }
+            $usable = $true
+        }
+        $signedIn = $false
+        if ($usable) {
+            # A new app and its consent can take a little while to reach sign-in: one more try after a pause.
+            for ($try = 1; $try -le 2 -and -not $signedIn; $try++) {
+                try {
+                    Invoke-Waiting -Status 'Signing in again as the tool''s app: finish the sign-in in the browser window.' -Work { Connect-NSPConditionalAccessGraph -Tenant $planned.TenantId -ConfigRoot $ConfigRoot | Out-Null }
+                    Write-NSPConsoleLine '  Signed in as the tool''s app.' -Role Success
+                    $session.InventoryWanted = $true
+                    $signedIn = $true
+                } catch {
+                    if ($try -eq 1) {
+                        Write-NSPConsoleLine "  Sign-in as the tool's app did not complete: $(Get-NSPConditionalAccessGraphErrorMessage $_) A new app can take a minute to be ready; trying once more in 30 seconds." -Role Warning
+                        Start-Sleep -Seconds 30
+                    } else { Write-NSPConsoleLine "  Sign-in as the tool's app did not complete: $(Get-NSPConditionalAccessGraphErrorMessage $_)" -Role Warning }
+                }
+            }
         }
         if ($planned.TenantId) { $session.TenantId = $planned.TenantId; $session.Cache.Clear() }
+        $planned | Add-Member -NotePropertyName SignedIn -NotePropertyValue $signedIn -Force
         $planned
     }
     function Start-NewTenant {
@@ -113,6 +131,10 @@ function Start-NSPConditionalAccess {
         if (-not (Read-NSPConfirm -Prompt 'Start?' -DefaultYes)) { return }
         $planned = Register-Tenant
         if (-not $planned.TenantId) { return }
+        if (-not $planned.SignedIn) {
+            Write-NSPConsoleLine '  Next: press C (Connection), then "Sign in to this tenant as the tool''s app".' -Role Heading
+            return
+        }
         if (-not (Invoke-NSPConditionalAccessDashboardInventory -Session $session)) { return }
         if ($session.State.ProfilePath) { Write-NSPConsoleLine '  This tenant already has a profile.' -Role Muted; return }
         if (Read-NSPConfirm -Prompt 'Build the tenant profile now?' -DefaultYes) {

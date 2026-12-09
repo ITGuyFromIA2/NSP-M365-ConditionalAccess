@@ -43,6 +43,9 @@ function Get-FakeConditionalAccessTenant {
         # Propagation lag: after a PATCH, this many reads of that object still return the old version.
         StaleReads = 0
         PreImages = @{}
+        # Security Defaults lag (seen live): after it is turned off, this many policy enables are
+        # still refused, as Invoke-MgGraphRequest reports them (request, headers, JSON body).
+        SecurityDefaultsLag = 0
     }
     foreach ($p in @($Inventory.Policies)) { $h = & $toStore $p; $state.Policies[$h.id] = $h }
     foreach ($g in @($Inventory.Groups)) { $h = & $toStore $g; $state.Groups[$h.id] = $h }
@@ -111,6 +114,11 @@ function Get-FakeConditionalAccessTenant {
             'PATCH' {
                 if (-not $store.Contains($id)) { throw "Request_ResourceNotFound: $collection/$id" }
                 $patch = & $toStore $Body
+                if ($collection -eq 'policies' -and $patch['state'] -eq 'enabled' -and $state.SecurityDefaultsLag -gt 0) {
+                    $state.SecurityDefaultsLag--
+                    throw ("PATCH https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies/$id`nHTTP/1.1 400 Bad Request`nTransfer-Encoding: chunked`nVary: Accept-Encoding`nStrict-Transport-Security: max-age=31536000`nrequest-id: 00000000-0000-0000-0000-00000000aaaa`nx-ms-ags-diagnostic: {`"ServerInfo`":{`"DataCenter`":`"Example`"}}`nDate: Wed, 09 Dec 2026 18:00:00 GMT`nContent-Type: application/json`n`n" +
+                        '{"error":{"code":"BadRequest","message":"Security Defaults is enabled in the tenant. You must disable Security defaults before enabling a Conditional Access policy.","innerError":{"date":"2026-12-09T18:00:00","request-id":"00000000-0000-0000-0000-00000000aaaa"}}}')
+                }
                 if ($collection -eq 'policies' -and $patch['state'] -eq 'enabled' -and $state.SecurityDefaults.isEnabled) { throw 'BadRequest: Security Defaults is enabled in the tenant. Disable it before enabling a Conditional Access policy.' }
                 if ($state.StaleReads -gt 0) { $state.PreImages[$id] = & $toStore $store[$id] }
                 foreach ($key in @($patch.Keys)) {

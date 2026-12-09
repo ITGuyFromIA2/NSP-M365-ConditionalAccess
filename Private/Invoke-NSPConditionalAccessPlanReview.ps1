@@ -52,14 +52,21 @@ function Invoke-NSPConditionalAccessPlanReview {
         Clear-NSPConsole
         Write-NSPConsoleHeader -Title $Title -Subtitle ([string]$plan.TenantDomain)
         Write-NSPConsoleLine '  Nothing has changed in the tenant yet. Approve what should happen; the next step runs only what you approved.' -Role Muted
+        $heldReasons = @(if ($plan.PSObject.Properties['Held']) { @($plan.Held) | Where-Object { $_ } })
+        foreach ($note in @(if ($plan.PSObject.Properties['Notes']) { @($plan.Notes) | Where-Object { $_ } })) { Write-NSPConsoleLine "  Note: $note" -Role Muted }
+        if ($heldReasons.Count) {
+            Write-NSPConsoleLine '  HELD: nothing in this plan can be approved. Why:' -Role Warning
+            foreach ($reason in $heldReasons) { Write-NSPConsoleLine "    - $reason" -Role Warning }
+        }
         foreach ($item in @($shown | Where-Object Decision -eq 'NotActionable')) {
-            $why = if ($item.Action -eq 'NoChange') { 'already as it should be' } elseif ($item.Action -eq 'PendingPrerequisite') { "waits for $(@($item.DependsOn) -join ', '); it comes in the next pass" } else { $item.Reason }
+            $why = if ($item.Action -eq 'NoChange') { 'already as it should be' } elseif ($item.Action -eq 'PendingPrerequisite') { "waits for $(@($item.DependsOn) -join ', '); it comes in the next pass" } elseif ($item.Action -eq 'CoverageHeld') { 'held (see why above); not added' } else { $item.Reason }
             Write-NSPConsoleSegment -Segment @(@('   - ', 'Muted'), @("$($item.ItemId) ", 'Muted'), @($why, 'Muted'))
         }
         if ($others) { Write-NSPConsoleLine "  $others other item(s) in this plan belong to other tasks and are not shown; they stay undecided." -Role Muted }
         Write-NSPConsoleLine ''
         if (-not $decidable.Count) {
-            Write-NSPConsoleLine '  Nothing here needs a decision.' -Role Success
+            if ($heldReasons.Count) { Write-NSPConsoleLine '  Next: fix what holds the plan (above), then run this task again.' -Role Warning }
+            else { Write-NSPConsoleLine '  Nothing here needs a decision.' -Role Success }
             return 0
         }
 

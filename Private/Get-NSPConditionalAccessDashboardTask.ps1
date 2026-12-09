@@ -29,20 +29,10 @@ function Get-NSPConditionalAccessDashboardTask {
                 $insight = Get-NSPConditionalAccessDashboardInsight -State $s.State -Cache $s.Cache -ConfigRoot $s.ConfigRoot
                 if ($insight.Problem) { throw $insight.Problem }
                 $rows = @($insight.Policies | Where-Object { $_.Family -ne 'TRAVEL' })
-                $number = 0
-                foreach ($row in $rows) {
-                    $number++
-                    Write-NSPConsoleSegment -Segment @(@(('  {0,3}. ' -f $number), 'Key'), @($row.Id, 'Strong', 22), @($row.Status, $row.Role, 20), @($row.Name, 'Normal'))
-                }
-                Write-NSPConsoleLine ''
-                Write-NSPConsoleLine '  "Not deployed" and "Found, not adopted" are the ones to deploy. "Replaced (turn off)" belongs to Turn policies on.' -Role Muted
-                $answer = Read-NSPConditionalAccessText -Prompt 'Which? Numbers separated by commas, A for all that need something, Enter to go back'
-                if (-not $answer) { return }
-                $chosen = if ($answer -ieq 'A') {
-                    @($rows | Where-Object { $_.Action -notin 'NoChange', 'Deselected' } | ForEach-Object { $_.Id })
-                } else {
-                    @($answer -split '[,\s]+' | Where-Object { $_ -match '^\d+$' -and [int]$_ -ge 1 -and [int]$_ -le $rows.Count } | ForEach-Object { $rows[[int]$_ - 1].Id })
-                }
+                $pickRows = @($rows | ForEach-Object {
+                        [pscustomobject]@{ Value = $_.Id; Text = $_.Id; Detail = ('{0,-20} {1}' -f $_.Status, $_.Name); Suggested = $_.Action -notin 'NoChange', 'Deselected' }
+                    })
+                $chosen = @(Read-NSPConditionalAccessPick -Rows $pickRows -Title 'Policies to deploy' -AllLabel 'A marks all that need something' -Help '"Not deployed" and "Found, not adopted" are the ones to deploy. "Replaced (turn off)" belongs to Turn policies on.')
                 if (-not $chosen.Count) { Write-NSPConsoleLine '  Nothing chosen.' -Role Muted; return }
                 Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Deploy policies' -Focus { param($item) $item.Kind -eq 'Policy' -and $item.ItemId -in $chosen }.GetNewClosure()
             }
@@ -416,6 +406,7 @@ function Get-NSPConditionalAccessDashboardTask {
                     if ($result) { Write-NSPConsoleLine "  $($side): $($result.UsersEvaluated) evaluated, $(@($result.Uncovered).Count) without coverage$(if (-not $result.Evaluated) { " - NOT EVALUATED: $(@($result.Errors) -join ' ')" })" }
                 }
                 Write-NSPConditionalAccessAdminNote -Session $s -Coverage $coverage
+                foreach ($note in @($coverage.Notes | Where-Object { $_ })) { Write-NSPConsoleLine "  Note: $note" -Role Warning }
                 $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Save -ConfigRoot $s.ConfigRoot
                 foreach ($reason in @($plan.Held)) { Write-NSPConsoleLine "  Held: $reason" -Role Warning }
                 if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Title 'Add users to MFACatchAll' -TenantProfile $s.State.ProfilePath) -and (Read-NSPConfirm -Prompt 'Add the approved users now? This restricts their access.')) {
@@ -423,31 +414,26 @@ function Get-NSPConditionalAccessDashboardTask {
                 }
             }
         }
-        [pscustomobject]@{ Id = 'BulkAdd'; Label = 'Bulk-add users to an MFA group'; Help = 'Once at onboarding, or after an acquisition or a new site: everyone in no MFA group, into EnableMFA.'; Action = {
+        [pscustomobject]@{ Id = 'BulkAdd'; Label = 'Add users to MFA groups'; Help = 'Pick users who are in no MFA group, then their group: at onboarding, after an acquisition, or for a few new people.'; Action = {
                 param($s)
-                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Bulk-add users to an MFA group' -Text @(
-                    'For the first setup of a tenant, or after many people arrive at once (an acquisition, a new site): every enabled user who is in none of EnableMFA, RestrictExternal, or MFACatchAll is added to one group in a single reviewed run.'
+                Write-NSPConditionalAccessTaskIntro -Session $s -Title 'Add users to MFA groups' -Text @(
+                    'Lists every enabled user in none of EnableMFA, RestrictExternal, MFACatchAll (or MFAExempt), by sign-in name, each marked cloud-only, synced, or AD only.'
+                    'Pick users, then the group for them. Then pick more for another group, or stop. Everything picked is planned together and runs after one confirmation.'
                     '- EnableMFA (usual): staff who must use MFA away from the office.'
+                    '- RestrictExternal: office only; sign-ins away from the trusted locations are blocked.'
                     '- MFACatchAll: the safety net; only mobile and Intune MFA apply. The scheduled coverage job uses this one.'
-                    '- MFAExempt: accounts that cannot do MFA (kiosks, scanners, shared devices); coverage then leaves them alone. Created first if this tenant does not have it, in the cloud and (hybrid) on-premises.'
-                    'Breakglass, service accounts, sync accounts, and guests are never included. Nor are cloud-only admins: NSP-ADMIN-MFA-01 covers them through their role. Synced admins are treated like any synced user. You can limit it to some email domains (a new company usually has its own).'
-                    '! Adding people restricts their access. Anyone who belongs in RestrictExternal (office-only) instead: skip them in the review and add them there.'
+                    '- MFAExempt: accounts that cannot do MFA (kiosks, scanners, shared devices); coverage then leaves them alone.'
+                    'Breakglass, service accounts, sync accounts, and guests are never listed. Nor are cloud-only admins: NSP-ADMIN-MFA-01 covers them through their role.'
+                    '! Adding people restricts their access.'
                 )
                 Assert-NSPConditionalAccessDashboardReady $s -TenantProfile
                 $groups = $s.State.Profile.Groups
-                $slot = Read-NSPMenu -Prompt 'Add them to' -CancelLabel 'Back' -Choices @(
-                    [pscustomobject]@{ Label = "EnableMFA  ($(@($groups.EnableMFA.Labels) -join ', '))"; Value = 'EnableMFA'; Help = 'Usual for staff.' }
-                    [pscustomobject]@{ Label = "MFACatchAll  ($(@($groups.MFACatchAll.Labels) -join ', '))"; Value = 'MFACatchAll'; Help = 'The safety net group.' }
-                    [pscustomobject]@{ Label = "MFAExempt  ($(if ($groups.PSObject.Properties['MFAExempt'] -and @($groups.MFAExempt.Labels).Count) { @($groups.MFAExempt.Labels) -join ', ' } else { 'not created yet' }))"; Value = 'MFAExempt'
-                        Help = 'Accounts that cannot do MFA (kiosks, scanners, shared devices): no MFA policy applies to them, and coverage stops reporting them. Usually only a few users; pick them one by one in the review.'
-                    }
-                )
-                if (-not $slot) { return }
-                if ($slot -eq 'MFAExempt') {
-                    # The exempt group must exist where the users are: in the cloud (a cloud-only
-                    # company, or cloud-only users) and, in a hybrid tenant, on-premises too.
-                    # Up to two passes: an existing AD exempt group is bound first, and its cloud-only
-                    # twin (for cloud-only accounts) is added in the second.
+
+                # Prerequisite first, not mid-task: the exempt group must exist where the users are,
+                # in the cloud and (hybrid) on-premises. Up to two passes: an existing AD exempt group
+                # is bound first, and its cloud-only twin is added in the second.
+                $exemptIds = @(if ($groups.PSObject.Properties['MFAExempt']) { @($groups.MFAExempt.Ids) | Where-Object { $_ } })
+                if (-not $exemptIds.Count -or $s.State.Profile.Hybrid) {
                     Assert-NSPConditionalAccessDashboardReady $s -Inventory
                     for ($round = 1; $round -le 2; $round++) {
                         $inventory = Get-Content -LiteralPath $s.State.Inventory.FullName -Raw | ConvertFrom-Json
@@ -456,52 +442,122 @@ function Get-NSPConditionalAccessDashboardTask {
                         $ids = @(if ($groups.PSObject.Properties['MFAExempt']) { @($groups.MFAExempt.Ids) | Where-Object { $_ } })
                         $needsGroup = -not $ids.Count -or ($s.State.Profile.Hybrid -and -not @($ids | Where-Object { -not $synced[[string]$_] }).Count)
                         if (-not $needsGroup) { break }
-                        $what = if ($ids.Count) { 'The exempt group has no cloud-only twin yet, so cloud-only accounts could not be added. Creating it comes next' } else { 'The exempt group is not in the cloud yet. Creating (or binding) it comes first' }
-                        Write-NSPConsoleLine "  $what (reviewed like any change); the bulk add continues after." -Role Heading
-                        Read-NSPConditionalAccessText -Prompt 'Press Enter to plan it' | Out-Null
+                        $what = if ($ids.Count) { 'The MFAExempt group has no cloud-only twin, so cloud-only accounts cannot be exempted.' } else { 'This tenant has no MFAExempt group yet.' }
+                        Write-NSPConsoleLine "  $what It is only needed to exempt accounts that cannot do MFA." -Role Heading
+                        if (-not (Read-NSPConfirm -Prompt 'Create it first (reviewed like any change)? No leaves MFAExempt out of this task')) { break }
                         Invoke-NSPConditionalAccessGuidedDeployment -Session $s -Title 'Create the exempt group' -PlanArguments @{ GroupSlot = 'MFAExempt' } -Focus { param($item) $item.ItemId -like '*:MFAExempt' }
                         $s.State = Get-NSPConditionalAccessDashboardState -TenantId $s.TenantId -ConfigRoot $s.ConfigRoot
                         $groups = $s.State.Profile.Groups
                         if (-not ($groups.PSObject.Properties['MFAExempt'] -and @($groups.MFAExempt.Ids).Count)) {
-                            Write-NSPConsoleLine '  The exempt group was not created, so the bulk add stops here.' -Role Warning
-                            return
+                            Write-NSPConsoleLine '  The exempt group was not created; MFAExempt is left out of this task.' -Role Warning
+                            break
                         }
                     }
                 }
-                $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $s.State.ProfilePath -TargetSlot $slot -Save -ConfigRoot $s.ConfigRoot
+
+                $coverage = Get-NSPConditionalAccessCoverage -TenantProfile $s.State.ProfilePath -TargetSlot EnableMFA -Save -ConfigRoot $s.ConfigRoot
                 foreach ($side in 'Cloud', 'ActiveDirectory') {
                     $result = $coverage.$side
                     if ($result) { Write-NSPConsoleLine "  $($side): $($result.UsersEvaluated) users evaluated, $(@($result.Uncovered).Count + @($result.SyncedUncovered).Count) in no MFA group$(if (-not $result.Evaluated) { " - NOT EVALUATED: $(@($result.Errors) -join ' ')" })" }
                 }
                 Write-NSPConditionalAccessAdminNote -Session $s -Coverage $coverage
-                # A bulk add is expected to be large, so only the size rail is lifted; a failed read still holds everything.
-                $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -AllowLargeChange -Save -ConfigRoot $s.ConfigRoot
-                if (@($plan.Held).Count) { foreach ($reason in $plan.Held) { Write-NSPConsoleLine "  Held: $reason" -Role Warning }; return }
-                $items = @($plan.Items | Where-Object Decision -eq 'Pending')
-                if (-not $items.Count) { Write-NSPConsoleLine '  Everyone is already in an MFA group.' -Role Success; return }
+                foreach ($note in @($coverage.Notes | Where-Object { $_ })) { Write-NSPConsoleLine "  Note: $note" -Role Warning }
+                $unread = @('Cloud', 'ActiveDirectory' | Where-Object { $coverage.$_ -and -not $coverage.$_.Evaluated })
+                if ($unread.Count) {
+                    Write-NSPConsoleLine "  Next: fix what stopped the $($unread -join ' and ') side (above), then run this task again. A side that was not read could make covered users look uncovered." -Role Warning
+                    return
+                }
 
-                # By email domain, to limit the add to (for example) an acquired company.
-                $domainOf = { param($item) $upn = [string]$item.DesiredBody.userPrincipalName; if ($upn -match '@(.+)$') { $Matches[1].ToLowerInvariant() } else { '(no sign-in name)' } }
-                $domains = @($items | Group-Object -Property { & $domainOf $_ } | Sort-Object Count -Descending)
-                Write-NSPConsoleRule -Title "$($items.Count) user(s) in no MFA group, by email domain"
-                $number = 0
-                foreach ($domain in $domains) {
-                    $number++
-                    Write-NSPConsoleSegment -Segment @(@(('  {0,3}. ' -f $number), 'Key'), @($domain.Name, 'Strong', 40), @("$($domain.Count) user(s)", 'Accent'))
+                # One row per user, by sign-in name, marked by where the account lives.
+                $people = [System.Collections.Generic.List[object]]::new()
+                foreach ($user in @($coverage.Cloud.Uncovered)) {
+                    $people.Add([pscustomobject]@{ Value = "cloud:$($user.UserPrincipalName)"; Text = [string]$user.UserPrincipalName; Kind = 'cloud-only'; Detail = "cloud-only    $($user.DisplayName)" })
+                }
+                if ($coverage.ActiveDirectory) {
+                    foreach ($user in @($coverage.ActiveDirectory.Uncovered)) {
+                        $kind = if ($user.PSObject.Properties['InEntra'] -and $null -ne $user.InEntra) { if ($user.InEntra) { 'synced' } else { 'AD only' } } else { 'AD' }
+                        $name = if ($user.UserPrincipalName) { [string]$user.UserPrincipalName } else { "$($user.SamAccountName) (no sign-in name)" }
+                        $why = if (-not $user.UserPrincipalName) { '  - no UPN in AD, so it cannot sync; usually a service or shared account' } elseif ($kind -eq 'AD only') { '  - not an enabled Entra user (not synced yet, or disabled there)' } else { '' }
+                        $people.Add([pscustomobject]@{ Value = "onprem:$($user.SamAccountName)"; Text = $name; Kind = $kind; Detail = "$($kind.PadRight(13)) $($user.DisplayName)$why" })
+                    }
+                } else {
+                    foreach ($user in @($coverage.Cloud.SyncedUncovered)) {
+                        $people.Add([pscustomobject]@{ Value = "onprem:$($user.SamAccountName)"; Text = [string]$user.UserPrincipalName; Kind = 'synced'; Detail = "synced        $($user.DisplayName)" })
+                    }
+                }
+                if (-not $people.Count) { Write-NSPConsoleLine '  Everyone is already in an MFA group.' -Role Success; return }
+                $people = @($people | Sort-Object Text)
+
+                $slots = @('EnableMFA', 'RestrictExternal', 'MFACatchAll')
+                if ($coverage.Cloud -and $coverage.Cloud.Targets -and (Get-NSPConditionalAccessMapValue $coverage.Cloud.Targets 'MFAExempt')) { $slots += 'MFAExempt' }
+                $effects = @{
+                    EnableMFA = 'MFA when signing in away from the office.'
+                    RestrictExternal = 'Office only: blocked away from the trusted locations.'
+                    MFACatchAll = 'The safety net: only mobile and Intune MFA apply.'
+                    MFAExempt = 'No MFA policy applies. Only for accounts that cannot do MFA.'
+                }
+                $assignment = [ordered]@{}
+                $taken = @{}
+                while ($true) {
+                    $left = @($people | Where-Object { -not $taken.ContainsKey($_.Value) })
+                    if (-not $left.Count) { break }
+                    $sofar = @($assignment.Keys | ForEach-Object { "$($assignment[$_].Count) to $_" }) -join ', '
+                    $help = if ($sofar) { "Given a group so far: $sofar. Pick users for the next group." } else { 'Pick the users for one group; you choose the group next.' }
+                    $picked = @(Read-NSPConditionalAccessPick -Rows $left -Title 'Users in no MFA group' -Help $help)
+                    if (-not $picked.Count) { break }
+                    $pickedCloud = @($left | Where-Object { $_.Value -in $picked -and $_.Kind -eq 'cloud-only' }).Count
+                    $choices = @(foreach ($slot in $slots) {
+                            $target = if ($coverage.Cloud.Targets) { Get-NSPConditionalAccessMapValue $coverage.Cloud.Targets $slot } else { $null }
+                            $labels = if ($groups.PSObject.Properties[$slot]) { @($groups.$slot.Labels) -join ', ' } else { '' }
+                            $warn = if ($pickedCloud -and $target -and $target.TargetProblem) { " $pickedCloud cloud-only user(s) cannot go here: $($target.TargetProblem)" } else { '' }
+                            [pscustomobject]@{ Label = "$slot  ($labels)"; Value = $slot; Help = "$($effects[$slot])$warn" }
+                        })
+                    $slot = Read-NSPMenu -Prompt "Group for the $($picked.Count) picked user(s)" -CancelLabel 'Back to the list' -Choices $choices
+                    if (-not $slot) { continue }
+                    if (-not $assignment.Contains($slot)) { $assignment[$slot] = [System.Collections.Generic.List[string]]::new() }
+                    foreach ($value in $picked) { $assignment[$slot].Add([string]$value); $taken[$value] = $slot }
+                    $remaining = $left.Count - $picked.Count
+                    if (-not $remaining) { break }
+                    if (-not (Read-NSPConfirm -Prompt "$remaining user(s) are still in no MFA group. Pick some of them for another group?")) { break }
+                }
+                if (-not $assignment.Count) { Write-NSPConsoleLine '  Nothing picked; nothing changes.' -Role Muted; return }
+
+                $byGroup = @{}
+                foreach ($slot in $assignment.Keys) { $byGroup[$slot] = @($assignment[$slot]) }
+                # Picked one by one, so only the size rail is lifted; a failed read still holds everything.
+                $plan = New-NSPConditionalAccessCoveragePlan -Coverage $coverage -Assignment $byGroup -AllowLargeChange -Save -ConfigRoot $s.ConfigRoot
+                if (@($plan.Held).Count) {
+                    foreach ($reason in $plan.Held) { Write-NSPConsoleLine "  Held: $reason" -Role Warning }
+                    Write-NSPConsoleLine '  Next: fix what holds the plan, then run this task again.' -Role Warning
+                    return
+                }
+                Clear-NSPConsole
+                Write-NSPConsoleHeader -Title 'Add users to MFA groups' -Subtitle ([string]$plan.TenantDomain)
+                $pending = @($plan.Items | Where-Object Decision -eq 'Pending')
+                foreach ($slot in $assignment.Keys) {
+                    $rows = @($plan.Items | Where-Object { $_.ItemId -in $byGroup[$slot] })
+                    Write-NSPConsoleRule -Title "$slot ($($rows.Count))"
+                    foreach ($item in $rows) {
+                        $person = @($people | Where-Object Value -eq $item.ItemId)[0]
+                        if ($item.Decision -eq 'Pending') {
+                            Write-NSPConsoleSegment -Segment @(@('  + ', 'Success'), @([string]$person.Text, 'Strong', 40), @("-> $($item.DesiredBody.groupName)$(if ($item.Action -eq 'AddOnPremMember') { ' (on-premises)' })", 'Muted'))
+                        } else {
+                            Write-NSPConsoleSegment -Segment @(@('  - ', 'Warning'), @([string]$person.Text, 'Strong', 40), @("not added: $($item.Reason)", 'Warning'))
+                        }
+                    }
                 }
                 Write-NSPConsoleLine ''
-                $answer = Read-NSPConditionalAccessText -Prompt 'Which domains? Numbers separated by commas, A for all, Enter to go back'
-                if (-not $answer) { return }
-                $chosen = if ($answer -ieq 'A') { @($domains | ForEach-Object { $_.Name }) } else {
-                    @($answer -split '[,\s]+' | Where-Object { $_ -match '^\d+$' -and [int]$_ -ge 1 -and [int]$_ -le $domains.Count } | ForEach-Object { $domains[[int]$_ - 1].Name })
+                if (-not $pending.Count) { Write-NSPConsoleLine '  None of the picked users can be added (see why above).' -Role Warning; return }
+                if (-not (Read-NSPConfirm -Prompt "Add these $($pending.Count) user(s) now? This restricts their access.")) {
+                    Write-NSPConsoleLine "  Not run. The plan is saved: $($plan.Path)" -Role Muted
+                    return
                 }
-                $focus = @($items | Where-Object { (& $domainOf $_) -in $chosen } | ForEach-Object { $_.ItemId })
-                if (-not $focus.Count) { Write-NSPConsoleLine '  Nothing chosen.' -Role Muted; return }
-                $target = @($items | Where-Object { $_.ItemId -in $focus })[0].DesiredBody.groupName
-                Read-NSPConditionalAccessText -Prompt "$($focus.Count) user(s) to add to $target. Press Enter to review (A approves every listed user at once)" | Out-Null
-                if ((Invoke-NSPConditionalAccessPlanReview -PlanPath $plan.Path -Focus $focus -Title "Bulk add to $slot" -TenantProfile $s.State.ProfilePath) -and
-                    (Read-NSPConfirm -Prompt 'Add the approved users now? This restricts their access.')) {
-                    Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -TenantProfile $s.State.ProfilePath -ConfigRoot $s.ConfigRoot | Out-Null
+                Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId @($pending | ForEach-Object { $_.ItemId }) -Decision Approve -Note 'Picked in the dashboard bulk add' -Confirm:$false | Out-Null
+                Invoke-NSPConditionalAccessDashboardRun -PlanPath $plan.Path -TenantProfile $s.State.ProfilePath -ConfigRoot $s.ConfigRoot -Confirmed | Out-Null
+                if (@($pending | Where-Object Action -eq 'AddOnPremMember').Count -and -not (Test-NSPConditionalAccessAdModule)) {
+                    Write-NSPConsoleLine '  Next: run the Add-<group>-Members.ps1 script named above on a domain controller; the users are covered after the next sync. Then "Find users without MFA coverage" checks again.' -Role Heading
+                } else {
+                    Write-NSPConsoleLine '  Next: "Find users without MFA coverage" shows anyone still left.' -Role Heading
                 }
             }
         }

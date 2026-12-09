@@ -9,7 +9,8 @@ function Get-NSPConditionalAccessCoverage {
         restricts their access, so every add is reviewed (or held back by the rails, see
         New-NSPConditionalAccessCoveragePlan).
 
-        Sides (default: both in a hybrid tenant, Cloud otherwise):
+        Sides (default: both in a hybrid tenant, Cloud otherwise). In a hybrid tenant on a computer
+        without the ActiveDirectory module, the default is Cloud only, and Notes says what was not checked:
           - Cloud: enabled cloud-only users (Graph), checked against the transitive members of every
             group in each slot (synced and _azure). Their target is the slot's cloud-only group.
             In a hybrid tenant, synced users are also checked here; when the ActiveDirectory side
@@ -38,7 +39,7 @@ function Get-NSPConditionalAccessCoverage {
         [ValidateSet('Cloud', 'ActiveDirectory')][string[]]$Side,
         # The group uncovered users are proposed for. EnableMFA is for the initial bulk add; the
         # scheduled job always uses MFACatchAll.
-        [ValidateSet('MFACatchAll', 'EnableMFA', 'MFAExempt')][string]$TargetSlot = 'MFACatchAll',
+        [ValidateSet('MFACatchAll', 'EnableMFA', 'RestrictExternal', 'MFAExempt')][string]$TargetSlot = 'MFACatchAll',
         [switch]$Save,
         [string]$ConfigRoot
     )
@@ -48,7 +49,17 @@ function Get-NSPConditionalAccessCoverage {
     function Get-List { param($Object, [string]$Key) @(Get-NSPConditionalAccessMapValue $Object $Key | Where-Object { $null -ne $_ }) }
 
     $hybrid = [bool](Get-Value $TenantProfile 'Hybrid')
-    if (-not $Side) { $Side = if ($hybrid) { @('Cloud', 'ActiveDirectory') } else { @('Cloud') } }
+    $notes = [System.Collections.Generic.List[string]]::new()
+    if (-not $Side) {
+        $Side = @('Cloud')
+        if ($hybrid) {
+            # Without the ActiveDirectory module, the AD side cannot run, and a side that cannot run
+            # holds the whole plan. Fall back to the Entra view instead: synced users are still
+            # found, and their adds go into a script for a domain controller.
+            if (Test-NSPConditionalAccessAdModule) { $Side = @('Cloud', 'ActiveDirectory') }
+            else { $notes.Add('The ActiveDirectory module is not on this computer, so synced users were checked as Entra sees them; their adds go into a script to run on a domain controller. AD accounts that are not synced to Entra were not checked: run this on a domain controller, or install RSAT, to check them too.') }
+        }
+    }
     $settings = Get-NSPConditionalAccessCoverageSetting -TenantProfile $TenantProfile
     $groups = Get-Value $TenantProfile 'Groups'
     # MFAExempt members count as covered once the slot is bound (cloud and synced), in addition to
@@ -65,6 +76,7 @@ function Get-NSPConditionalAccessCoverage {
         CapturedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
         Hybrid = $hybrid
         Sides = @($Side)
+        Notes = @($notes)
         TargetSlot = $TargetSlot
         Settings = $settings
         Cloud = $null
@@ -75,6 +87,7 @@ function Get-NSPConditionalAccessCoverage {
     # Slot groups as Graph sees them: needed by the Cloud side, and for on-premises identities (SIDs).
     $slotGroups = @{}
     $excludedUpns = @()
+    $entraUpns = $null
     $context = $null
     if ($Side -contains 'Cloud') {
         Import-NSPM365Graph
@@ -102,14 +115,28 @@ function Get-NSPConditionalAccessCoverage {
             Evaluated = $false; Errors = @(); UsersEvaluated = 0; TargetGroup = $null; TargetProblem = $null
             CoverageGroupIds = @($coverageSlots | ForEach-Object { $slotGroups[$_] } | ForEach-Object { Get-Value $_ 'id' })
             OnPremTargetGroup = $null; Uncovered = @(); SyncedUncovered = @(); Admins = @()
+            # Where each coverage slot's adds would go, so one plan can send each user to its own group.
+            Targets = [ordered]@{}
         }
-        $syncedTarget = @($slotGroups[$TargetSlot] | Where-Object { Get-Value $_ 'onPremisesSyncEnabled' })[0]
-        $cloud.OnPremTargetGroup = if ($syncedTarget) {
-            [pscustomobject]@{ Identity = Get-Value $syncedTarget 'onPremisesSecurityIdentifier'; Name = Get-Value $syncedTarget 'onPremisesSamAccountName' }
-        } else {
-            $name = if ($TargetSlot -eq 'MFAExempt' -and $settings.ExemptGroup) { $settings.ExemptGroup } else { Get-Value (Get-Value $groups $TargetSlot) 'DefaultName' }
-            [pscustomobject]@{ Identity = $name; Name = $name }
+        foreach ($slot in $coverageSlots) {
+            $syncedTarget = @($slotGroups[$slot] | Where-Object { Get-Value $_ 'onPremisesSyncEnabled' })[0]
+            $onPrem = if ($syncedTarget) {
+                [pscustomobject]@{ Identity = Get-Value $syncedTarget 'onPremisesSecurityIdentifier'; Name = Get-Value $syncedTarget 'onPremisesSamAccountName' }
+            } else {
+                $name = if ($slot -eq 'MFAExempt' -and $settings.ExemptGroup) { $settings.ExemptGroup } else { Get-Value (Get-Value $groups $slot) 'DefaultName' }
+                [pscustomobject]@{ Identity = $name; Name = $name }
+            }
+            $cloudTarget = @($slotGroups[$slot] | Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') })[0]
+            $problem = if ($cloudTarget) { $null }
+            elseif (-not @($slotGroups[$slot]).Count) { "The $slot slot has no group. Create it with a deployment plan first." }
+            else { "The $slot slot has no cloud-only group (its _azure companion). Create it with a deployment plan to cover cloud-only users." }
+            $cloud.Targets[$slot] = [pscustomobject]@{
+                TargetGroup = $(if ($cloudTarget) { [pscustomobject]@{ Id = Get-Value $cloudTarget 'id'; DisplayName = Get-Value $cloudTarget 'displayName' } })
+                TargetProblem = $problem
+                OnPremTargetGroup = $onPrem
+            }
         }
+        $cloud.OnPremTargetGroup = $cloud.Targets[$TargetSlot].OnPremTargetGroup
         $covered = @{}
         $errors = [System.Collections.Generic.List[string]]::new()
         foreach ($slot in $coverageSlots) {
@@ -120,15 +147,15 @@ function Get-NSPConditionalAccessCoverage {
                 } catch { $errors.Add("Members of $(Get-Value $group 'displayName') ($slot) could not be read: $_") }
             }
         }
-        $target = @($slotGroups[$TargetSlot] | Where-Object { -not (Get-Value $_ 'onPremisesSyncEnabled') })[0]
-        if ($target) { $cloud.TargetGroup = [pscustomobject]@{ Id = Get-Value $target 'id'; DisplayName = Get-Value $target 'displayName' } }
-        elseif (-not @($slotGroups[$TargetSlot]).Count) { $cloud.TargetProblem = "The $TargetSlot slot has no group. Create it with a deployment plan first." }
-        else { $cloud.TargetProblem = "The $TargetSlot slot has no cloud-only group (its _azure companion). Create it with a deployment plan to cover cloud-only users." }
+        $cloud.TargetGroup = $cloud.Targets[$TargetSlot].TargetGroup
+        $cloud.TargetProblem = $cloud.Targets[$TargetSlot].TargetProblem
 
         $filter = if ($settings.IncludeGuests) { 'accountEnabled eq true' } else { "accountEnabled eq true and userType eq 'Member'" }
         Write-NSPConditionalAccessProgress -Activity Coverage -Status 'Enabled users in Entra' -Step 3 -Of 4
         $users = @(Invoke-NSPGraphCollection -Uri "users?`$filter=$([uri]::EscapeDataString($filter))&`$select=id,userPrincipalName,displayName,onPremisesSyncEnabled,onPremisesSamAccountName,userType")
         $cloud.UsersEvaluated = $users.Count
+        $entraUpns = @{}
+        foreach ($user in $users) { $upn = Get-Value $user 'userPrincipalName'; if ($upn) { $entraUpns[([string]$upn).ToLowerInvariant()] = $true } }
         $uncovered = @($users | Where-Object {
                 -not $covered.ContainsKey((Get-Value $_ 'id')) -and (Get-Value $_ 'id') -notin $excludedIds -and
                 (Get-Value $_ 'userPrincipalName') -notmatch $syncAccountPattern -and (Get-Value $_ 'onPremisesSamAccountName') -notmatch $syncAccountPattern
@@ -156,7 +183,7 @@ function Get-NSPConditionalAccessCoverage {
     }
 
     if ($Side -contains 'ActiveDirectory') {
-        $ad = [ordered]@{ Evaluated = $false; Errors = @(); UsersEvaluated = 0; TargetGroup = $null; Uncovered = @(); SkippedSyncAccounts = @() }
+        $ad = [ordered]@{ Evaluated = $false; Errors = @(); UsersEvaluated = 0; TargetGroup = $null; Uncovered = @(); SkippedSyncAccounts = @(); Targets = [ordered]@{} }
         # On-premises identity per slot: the synced group's SID from Graph, else the profile's name for it.
         $identities = @{}
         foreach ($slot in $coverageSlots) {
@@ -179,9 +206,17 @@ function Get-NSPConditionalAccessCoverage {
             $ad.Uncovered = @($data.Users | Where-Object {
                     -not $covered.ContainsKey($_.ObjectGuid) -and $_.SamAccountName -notmatch $syncAccountPattern -and
                     (-not $_.UserPrincipalName -or $_.UserPrincipalName -notin $excludedUpns)
+                } | ForEach-Object {
+                    # InEntra: whether the account is also an enabled Entra user (synced). Unknown ($null)
+                    # without the Cloud side.
+                    $user = $_.PSObject.Copy()
+                    $inEntra = if ($null -eq $entraUpns) { $null } else { [bool]($user.UserPrincipalName -and $entraUpns.ContainsKey(([string]$user.UserPrincipalName).ToLowerInvariant())) }
+                    $user | Add-Member -NotePropertyName InEntra -NotePropertyValue $inEntra -Force
+                    $user
                 })
             $adTarget = $data.Groups[$TargetSlot]
             if ($adTarget) { $ad.TargetGroup = [pscustomobject]@{ Identity = $adTarget.Identity; Name = $adTarget.Name } }
+            foreach ($slot in @($data.Groups.Keys)) { if ($data.Groups[$slot]) { $ad.Targets[$slot] = [pscustomobject]@{ Identity = $data.Groups[$slot].Identity; Name = $data.Groups[$slot].Name } } }
             $ad.Errors = @($data.Errors)
             if (-not $ad.UsersEvaluated) { $ad.Errors += 'No enabled AD users were returned; refusing to evaluate an empty directory.' }
         } catch {

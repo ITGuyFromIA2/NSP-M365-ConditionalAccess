@@ -4,7 +4,7 @@
 BeforeAll {
     $repoRoot = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $repoRoot 'NSP.M365.ConditionalAccess.psd1') -Force -ErrorAction Stop
-    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph; $script:ConfirmAppliedDelaySeconds = @(0, 0, 0) }
+    InModuleScope NSP.M365.ConditionalAccess { Import-NSPM365Graph; $script:ConfirmAppliedDelaySeconds = @(0, 0, 0); $script:SecurityDefaultsRetryDelaySeconds = @(0, 0, 0) }
     . (Join-Path $PSScriptRoot 'Support\Get-FakeConditionalAccessTenant.ps1')
     $script:fixtures = Join-Path $PSScriptRoot 'Fixtures\DevTenant'
     $script:tenantId = (Get-Content (Join-Path $script:fixtures 'Inventory.json') -Raw | ConvertFrom-Json).TenantId
@@ -23,7 +23,7 @@ BeforeAll {
 
 AfterAll {
     Set-NSPGraphTransport -Name MgGraphRequest
-    InModuleScope NSP.M365.ConditionalAccess { $script:ConfirmAppliedDelaySeconds = $null }
+    InModuleScope NSP.M365.ConditionalAccess { $script:ConfirmAppliedDelaySeconds = $null; $script:SecurityDefaultsRetryDelaySeconds = $null }
 }
 
 Describe 'Security Defaults' {
@@ -95,5 +95,53 @@ Describe 'Security Defaults' {
         @($summary | ForEach-Object Result) | Should -Be @('Succeeded', 'Succeeded')
         $tenant.Fake.SecurityDefaults.isEnabled | Should -BeTrue
         $tenant.Fake.Policies[$adminId].state | Should -Be 'enabledForReportingButNotEnforced'
+    }
+
+    It 'waits for Security Defaults to reach the Conditional Access service before promoting (seen live)' {
+        # Live: Security Defaults read back off, then the first PatchState still got 400 "Security
+        # Defaults is enabled in the tenant". The promotion waits and retries on that error only.
+        $tenant = Get-DefaultsTenant 'sd-lag'
+        $tenant.Fake.SecurityDefaultsLag = 2
+        $plan = New-NSPConditionalAccessPromotionPlan -Inventory (Get-LiveInventory $tenant) -TenantProfile $tenant.ProfilePath -ConfigRoot $tenant.Root -Save
+        $summary = Invoke-ApprovedItem $tenant $plan 'securitydefaults', 'NSP-ADMIN-MFA-01'
+        @($summary | ForEach-Object Result) | Should -Be @('Succeeded', 'Succeeded')
+        $tenant.Fake.Policies[(Get-OwnedId $tenant 'NSP-ADMIN-MFA-01')].state | Should -Be 'enabled'
+        $runFile = @(Get-ChildItem (Join-Path $tenant.Root ".nsp-conditionalaccess\runs\$($script:tenantId)") -Filter '*.json' | Sort-Object LastWriteTime)[-1].FullName
+        $journal = Get-Content -LiteralPath $runFile -Raw | ConvertFrom-Json
+        $patch = @(@($journal.Items | Where-Object ItemId -eq 'NSP-ADMIN-MFA-01')[0].Stages | Where-Object Name -eq 'PatchState')[0]
+        $patch.Message | Should -Match 'after 2 retries'
+    }
+
+    It 'stops with the message only, says the tenant is unprotected, and resumes later (seen live)' {
+        $tenant = Get-DefaultsTenant 'sd-lag-stop'
+        $tenant.Fake.SecurityDefaultsLag = 10
+        $plan = New-NSPConditionalAccessPromotionPlan -Inventory (Get-LiveInventory $tenant) -TenantProfile $tenant.ProfilePath -ConfigRoot $tenant.Root -Save
+        Set-NSPConditionalAccessPlanDecision -Plan $plan.Path -ItemId 'securitydefaults', 'NSP-ADMIN-MFA-01' -Decision Approve -Confirm:$false | Out-Null
+        $run = New-NSPConditionalAccessDeploymentRun -Plan $plan.Path -TenantProfile $tenant.ProfilePath -ConfigRoot $tenant.Root
+        $failure = $null
+        try { Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $tenant.Root | Out-Null } catch { $failure = "$_" }
+        $failure | Should -Match 'Security Defaults is enabled in the tenant'
+        $failure | Should -Match 'neither protection'
+        $failure | Should -Match 'Resume this run'
+        $failure | Should -Match 'undo this run'
+        $failure | Should -Not -Match 'Transfer-Encoding|request-id|HTTP/1.1'
+        $journal = Get-Content -LiteralPath $run.Path -Raw | ConvertFrom-Json
+        $stage = @(@($journal.Items | Where-Object ItemId -eq 'NSP-ADMIN-MFA-01')[0].Stages | Where-Object Name -eq 'PatchState')[0]
+        $stage.Status | Should -Be 'Failed'
+        $stage.Message | Should -Not -Match 'Transfer-Encoding|request-id'
+        $tenant.Fake.SecurityDefaults.isEnabled | Should -BeFalse
+
+        $tenant.Fake.SecurityDefaultsLag = 0
+        $summary = @(Invoke-NSPConditionalAccessDeploymentRun -Run $run.Path -Execute -Confirm:$false -ConfigRoot $tenant.Root)
+        @($summary | ForEach-Object Result) | Should -Be @('Succeeded', 'Succeeded')
+        $tenant.Fake.Policies[(Get-OwnedId $tenant 'NSP-ADMIN-MFA-01')].state | Should -Be 'enabled'
+    }
+
+    It 'does not retry other refusals' {
+        $tenant = Get-DefaultsTenant 'sd-other'
+        $tenant.Fake.SecurityDefaults.isEnabled = $false
+        $plan = New-NSPConditionalAccessPromotionPlan -Inventory (Get-LiveInventory $tenant) -TenantProfile $tenant.ProfilePath -ConfigRoot $tenant.Root -Save -MinimumSoakDays 0
+        $tenant.Fake.FailNext = @{ Method = 'PATCH'; Match = 'policies/'; Times = 1 }
+        { Invoke-ApprovedItem $tenant $plan 'NSP-ADMIN-MFA-01' } | Should -Throw '*Injected failure*Fix the cause*'
     }
 }
